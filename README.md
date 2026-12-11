@@ -20,12 +20,31 @@
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ed.svg)
 [![Render](https://img.shields.io/badge/API-Render-46e3b7.svg)](https://bidzone-api.onrender.com/api/health)
 [![Vercel](https://img.shields.io/badge/Frontend-Vercel-000000.svg)](https://bidzone-auction-platform.vercel.app)
+![Neon](https://img.shields.io/badge/Database-Neon-00e599.svg)
+![Brevo](https://img.shields.io/badge/Email-Brevo-0b996e.svg)
+[![Swagger](https://img.shields.io/badge/API%20Docs-Swagger-85ea2d.svg)](https://bidzone-api.onrender.com/api/docs)
 
 </p>
 
 > A full-stack, real-time auction platform engineered to guarantee state consistency under high-frequency concurrent bidding, using database-level concurrency control, transaction-scoped event delivery, advisory-lock settlement and empirical performance benchmarking.
 
 ![BidZone home page](docs/screenshots/home-dark.jpg)
+
+### Try It Live
+
+| | Link |
+| :--- | :--- |
+| 🌐 **Web app** | [bidzone-auction-platform.vercel.app](https://bidzone-auction-platform.vercel.app) |
+| 📘 **Interactive API docs** | [bidzone-api.onrender.com/api/docs](https://bidzone-api.onrender.com/api/docs) |
+| 💓 **Health check** | [bidzone-api.onrender.com/api/health](https://bidzone-api.onrender.com/api/health) |
+
+| Role | Email | Password |
+| :--- | :--- | :--- |
+| Admin / evaluator | `demo@bidzone.local` | `password123` |
+| Seller | `alice@bidzone.local` | `password123` |
+| Bidders | `bob@bidzone.local`, `charlie@bidzone.local` | `password123` |
+
+> **Tip:** open the site in two browsers as `bob` and `charlie` and bid on the same item to watch prices update live. The free API sleeps when idle, so the first load can take about 50 seconds.
 
 ---
 
@@ -107,6 +126,7 @@ BidZone solves this at the database layer:
 | Dashboards | *My Bids* (Winning / Outbid / Won / Lost) and *My Auctions* (seller statistics) |
 | Authentication | bcrypt password hashing and JWT-based sessions |
 | Account recovery | Email confirmation, forgot password and single-use reset links; a password change signs out other devices |
+| Transactional email | Branded HTML emails delivered through Brevo; without an email key, links are written to the server log |
 | User profile | Edit name, email, phone, location, bio and profile photo; change password; personal activity statistics |
 
 ### Interface
@@ -151,9 +171,13 @@ BidZone solves this at the database layer:
 | Application | Node.js 20, Express 4 | REST API, authentication, business rules |
 | Data | PostgreSQL 16, `pg` connection pool | Persistence, transactions, locking, `LISTEN/NOTIFY` |
 | Real-Time | Server-Sent Events, `pg_notify` | Live bids, settlements and notifications |
-| Security | bcrypt, JSON Web Tokens | Password hashing and session tokens |
+| Security | bcrypt, JSON Web Tokens, SHA-256 email tokens | Password hashing, sessions, single-use email links |
+| Email | Brevo transactional API (HTTPS) | Confirmation and password reset emails |
+| Payments | Razorpay (test mode) with a built-in test checkout | Paying for won auctions |
+| API Docs | OpenAPI 3, Swagger UI | Interactive documentation at `/api/docs` |
+| Testing | Node test suites, Playwright, k6 | Concurrency, features, load and browser tests |
 | Infrastructure | Docker Compose, Nginx, GitHub Actions | Containerised setup, static serving, CI |
-| Hosting | Render (API + PostgreSQL), Vercel (frontend) | Production deployment |
+| Hosting | Vercel (frontend), Render (API), Neon (PostgreSQL) | Free-tier production deployment |
 
 ---
 
