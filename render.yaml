@@ -1,11 +1,7 @@
-# Render Blueprint: creates the BidZone API and a PostgreSQL database.
-# Render dashboard → New → Blueprint → select this repository.
-# The frontend is deployed separately (e.g. Vercel) — see DEPLOYMENT.md.
-databases:
-  - name: bidzone-db
-    plan: free
-    databaseName: bidzone
-    user: bidzone
+# Render Blueprint: creates the BidZone API.
+# The database is hosted on Neon (free, does not expire); its direct
+# connection string is set as DATABASE_URL in the Render dashboard.
+# The frontend is deployed separately (e.g. Vercel). See DEPLOYMENT.md.
 
 services:
   - type: web
@@ -22,13 +18,9 @@ services:
         value: production
       - key: NODE_VERSION
         value: "20"
+      # Neon direct connection string (not the pooler), set in the dashboard.
       - key: DATABASE_URL
-        fromDatabase:
-          name: bidzone-db
-          property: connectionString
-      # Render's internal database URL does not use SSL.
-      - key: DB_SSL
-        value: "false"
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       # Your frontend URL, e.g. https://bidzone.vercel.app (set after deploying it)
