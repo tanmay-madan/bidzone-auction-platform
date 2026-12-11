@@ -155,6 +155,8 @@ BidZone solves this at the database layer:
 | ![Auto-bid, photo gallery and price chart](docs/screenshots/auto-bid-gallery.jpg) | ![Payment and review](docs/screenshots/payment-review.jpg) |
 | **Admin Moderation** | **Seller Profile** |
 | ![Admin overview](docs/screenshots/admin-overview.jpg) | ![Seller profile](docs/screenshots/seller-profile.jpg) |
+| **Listing an Item (Photos & Categories)** | **Confirmation Email (Sent via Brevo)** |
+| ![Create listing with photo gallery](docs/screenshots/create-listing.jpg) | <img src="docs/screenshots/email-brevo.jpg" alt="Confirmation email sent through Brevo" width="300" /> |
 | **User Profile** | **Mobile Layout** |
 | ![User profile](docs/screenshots/profile.jpg) | <img src="docs/screenshots/mobile.jpg" alt="Mobile layout" width="260" /> |
 
@@ -199,6 +201,26 @@ flowchart TD
     DB -->|"NOTIFY (after COMMIT)"| Hub
     Hub -->|"Server-Sent Events"| Client
 ```
+
+### Production Deployment
+```mermaid
+flowchart LR
+    User(("User"))
+    Vercel["Vercel<br/>React frontend"]
+    Render["Render<br/>Express API + SSE<br/>+ settlement scheduler"]
+    Neon[("Neon<br/>PostgreSQL")]
+    Brevo["Brevo<br/>Transactional email"]
+    Inbox(("User's inbox"))
+
+    User -->|"HTTPS"| Vercel
+    Vercel -->|"REST + JWT"| Render
+    Render -->|"Server-Sent Events"| Vercel
+    Render -->|"Direct connection<br/>(LISTEN/NOTIFY)"| Neon
+    Render -->|"HTTPS API"| Brevo
+    Brevo -->|"Confirm email,<br/>reset password"| Inbox
+```
+
+All four services run on free plans. Email goes through Brevo's HTTPS API because Render's free plan blocks the SMTP ports, and the database uses Neon's direct (non-pooled) connection because live updates rely on `LISTEN/NOTIFY`.
 
 ### Bid Processing Sequence
 ```mermaid
