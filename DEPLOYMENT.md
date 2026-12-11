@@ -111,26 +111,92 @@ Alternatively, the whole stack runs on any server with Docker (`docker compose u
 | Open the frontend | Auctions load; footer shows *API + PostgreSQL online* |
 | Log in as `bob@bidzone.local` / `password123` | Login succeeds |
 | Open the same auction in two browsers (Bob and Charlie) and bid from one | The other updates instantly with an outbid notification |
-| Create an auction ending in 2 minutes and bid on it | Within ~15 seconds of closing, the winner sees the winner banner |
+| Create an auction ending in 2 minutes and bid on it | Within ~15 seconds of closing, the winner sees the winner banner and a Pay button |
+| As the winner, pay and leave a review | Payment confirmed; the review shows on the seller's public page |
+| Log in as `demo@bidzone.local` and open the account menu | An **Admin** link appears; the admin page shows platform statistics |
+| Open `https://<your-api>.onrender.com/api/docs` | Swagger UI lists every endpoint |
 
 ---
 
-## 6. Production Behaviour
+## 6. Optional Services
+
+Everything works without these; each one replaces a demo fallback with the real service. Add the variables on Render under **bidzone-api → Environment**.
+
+### Email (confirm email, forgot password)
+Without email settings, emails are printed in the Render **Logs** tab, so you can still copy the links during a demo.
+
+Render's free plan blocks the SMTP ports (25, 465 and 587), so BidZone sends email through Brevo's HTTPS API instead.
+
+1. Create a free [Brevo](https://www.brevo.com) account (300 emails a day).
+2. Under *Senders, Domains & Dedicated IPs → Senders*, add and confirm the email address you will send from (your Gmail works).
+3. Under *SMTP & API → API Keys*, create an API key.
+4. Add on Render:
+
+   | Key | Value |
+   | :--- | :--- |
+   | `BREVO_API_KEY` | The API key from step 3 |
+   | `MAIL_FROM` | `BidZone <the-sender-you-confirmed@gmail.com>` |
+   | `APP_URL` | Your Vercel URL (used in email links) |
+
+Set `REQUIRE_EMAIL_VERIFICATION=true` if unconfirmed accounts should not be able to bid or sell. On hosts that allow SMTP, the `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` and `SMTP_PASS` settings work instead of Brevo.
+
+### Payments (Razorpay)
+Without keys, winners see a **demo checkout** that runs the same server checks without moving money.
+
+1. Sign up at [razorpay.com](https://razorpay.com), switch the dashboard to **Test Mode** and generate API keys.
+2. Add `RAZORPAY_KEY_ID` (starts with `rzp_test_`) and `RAZORPAY_KEY_SECRET` on Render.
+3. Pay with Razorpay's test cards or test UPI ID; no real money moves.
+
+### Error monitoring (Sentry)
+Create a free Node.js project at [sentry.io](https://sentry.io) and set `SENTRY_DSN`. Unexpected server errors then appear in Sentry with the route and user id (never passwords or tokens).
+
+---
+
+## 7. A Database That Never Expires (Neon)
+
+Render's free PostgreSQL is deleted 30 days after creation. [Neon](https://neon.tech)'s free plan does not expire, and the backend can stay on Render.
+
+1. Create a Neon project (region close to your Render region, e.g. *AWS US West (Oregon)*).
+2. On the project dashboard, click **Connect** and turn **Connection pooling off**. Copy that **direct** URL (its host has no `-pooler`). Live updates use `LISTEN/NOTIFY`, which pooled connections do not support.
+3. On Render, open **bidzone-api → Environment**:
+   * set `DATABASE_URL` to the Neon URL,
+   * **delete** `DB_SSL` (Neon requires SSL, which is on by default).
+4. Save. Render redeploys and `npm run migrate` creates every table in Neon.
+5. Load the demo data once from your computer:
+   ```powershell
+   cd backend
+   $env:DATABASE_URL="<neon-direct-url>"; npm run seed
+   Remove-Item Env:DATABASE_URL
+   ```
+6. Optional: to keep data from the Render database, export it first with `pg_dump "<render-external-url>" > backup.sql` and import with `psql "<neon-direct-url>" < backup.sql` before step 5.
+
+If the `bidzone-db` database is no longer used, it can be deleted on Render. The blueprint still lists it, so remove the `databases:` block and the `fromDatabase` entry from `render.yaml` if you want the two to match.
+
+---
+
+## 8. Upgrading an Existing Deployment
+
+Push to `main`. Render and Vercel redeploy automatically, and `npm run migrate` upgrades the database in place (every change is additive and safe to repeat). To add the new demo listings and make `demo@bidzone.local` an admin, run the seed once more with the database's external URL; it skips anything that already exists.
+
+---
+
+## 9. Production Behaviour
 
 With `NODE_ENV=production` the API:
 
 * **Refuses to start** without a `JWT_SECRET` of at least 32 characters.
 * **Accepts browser requests only** from origins listed in `CORS_ORIGIN`.
 * **Disables the benchmark-only bidding modes** (`?strategy=naive|optimistic`, `?anti_sniping=`), so clients cannot bypass the row lock. Set `ALLOW_TEST_MODES=true` only on a private instance used for benchmarks.
-* **Rate-limits** login attempts, sign-ups and bid attempts.
+* **Rate-limits** login attempts, sign-ups, bid and auto-bid attempts, and emails.
 * **Applies the schema on every start** (`npm run migrate`, idempotent) and exits if it fails.
 
 ---
 
-## 7. Notes and Limitations
+## 10. Notes and Limitations
 
 * **Free-tier sleep:** Render's free web services sleep after 15 minutes without traffic. The first request afterwards can take 30 to 60 seconds, and live connections reconnect automatically once the service is awake. Open the site a minute before a demo.
 * **Demo data ages:** Seed auctions are created relative to the time `npm run seed` runs, so they end after a few days. Before a demo, create fresh auctions from the UI.
 * **Photo storage:** Uploaded photos are stored in PostgreSQL, so they survive redeploys (Render's free web services have no permanent disk). Photos are compressed to roughly 100 to 300 KB in the browser, so the 1 GB free database holds thousands of listings. If photo links ever show the wrong address, set `PUBLIC_API_URL` to `https://<your-api>.onrender.com/api`.
-* **Single API instance:** Rate-limit counters are kept in memory. Settlement and live events already work across several instances (advisory locks and `LISTEN/NOTIFY`), but rate limiting would need a shared store such as Redis.
+* **Single API instance:** Rate-limit counters and a 5-second account-status cache are kept in memory. Bidding, settlement, reminders and live events already work across several instances (row locks, advisory locks and `LISTEN/NOTIFY`); the two in-memory pieces would move to a shared store such as Redis.
+* **Razorpay amounts:** Test mode may limit a single payment (often ₹5,00,000). Very expensive demo items can exceed it; the demo checkout has no limit.
 * **Benchmarks and evidence scripts** are meant for local or CI runs, not against the production deployment.

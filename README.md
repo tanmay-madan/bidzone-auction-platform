@@ -62,6 +62,8 @@ BidZone solves this at the database layer:
 * **Idempotency Protection:** Client-generated `Idempotency-Key` headers cache and replay the original response on network retries.
 * **Commit-Safe Real-Time Delivery:** Bid and settlement events are emitted with `pg_notify` inside the transaction and delivered to browsers over **Server-Sent Events** only after `COMMIT`, so rolled-back bids are never broadcast.
 * **Race-Free Seller Actions:** Editing or deleting an auction locks the same row as bidding, so a seller's change can never overwrite or erase a bid that lands at the same moment.
+* **Race-Free Proxy Bidding:** Auto-bids answer each other inside the same row-locked transaction as the bid that triggered them, so automatic bidding is exactly as safe as manual bidding and every recorded bid still respects the minimum increment.
+* **End-to-End Marketplace:** Winners pay through Razorpay (signature verified on the server, one payment per auction enforced by the database), then review the seller; admins can suspend accounts and take listings down instantly.
 * **Production Hardening:** Strict configuration checks, CORS allow-listing, rate limiting, input validation against database limits and benchmark-only modes that are disabled in production, so the row lock can never be bypassed.
 
 ---
@@ -77,12 +79,15 @@ BidZone solves this at the database layer:
 | Automatic settlement | Expired auctions are closed every 15 seconds (configurable) |
 | Winner determination | Highest accepted bid wins; winner, seller and other bidders are notified |
 | Safe seller edits | Edits and deletions are allowed only before the first bid, checked under a row lock |
+| Auto-bid (proxy bidding) | Set a private maximum; BidZone bids for you one increment at a time, only when someone outbids you |
+| Price history | Step chart of every accepted bid with the price lift since opening |
 
 ### Real-Time Experience
 | Feature | Description |
 | :--- | :--- |
 | Live price updates | Prices, bid history and countdowns update without a page refresh |
-| Notifications | In-app notification centre with unread count for *outbid*, *new bid*, *won*, *sold* and *ended* events |
+| Notifications | In-app notification centre with unread count for *outbid*, *new bid*, *won*, *sold*, *ended*, *ending soon*, *payment* and *review* events |
+| Watchlist reminders | Watchers are reminded once, 15 minutes before an auction closes |
 | Live activity feed | Site-wide stream of the latest accepted bids, filled on page load and updated live |
 | Urgency signals | *Ending soon* badge in the final hour and *Popular* badge for auctions with three or more bids |
 | Live countdowns | Second-by-second timers that turn red in the final two minutes |
@@ -92,10 +97,16 @@ BidZone solves this at the database layer:
 | Feature | Description |
 | :--- | :--- |
 | Auction management | Create auctions with a live preview; edit or delete before the first bid |
-| Photo uploads | Drag and drop, browse or take a photo on mobile; images are resized and compressed in the browser, then stored in PostgreSQL |
-| Discovery | Search, status filters (Live / Upcoming / Ended), sorting and `Ctrl / ⌘ + K` quick search |
+| Photo uploads | Cover photo plus up to 4 more; drag and drop, browse or take a photo on mobile; resized and compressed in the browser, then stored in PostgreSQL |
+| Categories | Nine categories with one-tap filters on the Browse page |
+| Discovery | Search, status and category filters, sorting by end time, newest, price or popularity, and `Ctrl / ⌘ + K` quick search |
+| Watchlist | Save auctions with one tap and see them on a dedicated page |
+| Payments | Winners pay with Razorpay (UPI, cards, netbanking); a demo checkout runs when no keys are configured |
+| Reviews & seller profiles | Winners rate the seller after paying; public seller pages show rating, reviews and listings |
+| Admin moderation | Platform statistics, account suspension and listing removal with a reason sent to everyone involved |
 | Dashboards | *My Bids* (Winning / Outbid / Won / Lost) and *My Auctions* (seller statistics) |
 | Authentication | bcrypt password hashing and JWT-based sessions |
+| Account recovery | Email confirmation, forgot password and single-use reset links; a password change signs out other devices |
 | User profile | Edit name, email, phone, location, bio and profile photo; change password; personal activity statistics |
 
 ### Interface
@@ -120,6 +131,10 @@ BidZone solves this at the database layer:
 | ![Auction page, light theme](docs/screenshots/auction-light.jpg) | ![Browse auctions](docs/screenshots/browse-light.jpg) |
 | **Notification Centre** | **Quick Search** |
 | ![Notification centre](docs/screenshots/notifications.jpg) | ![Quick search](docs/screenshots/search-ctrl-k.jpg) |
+| **Auto-Bid, Gallery & Price History** | **Payment & Review** |
+| ![Auto-bid, photo gallery and price chart](docs/screenshots/auto-bid-gallery.jpg) | ![Payment and review](docs/screenshots/payment-review.jpg) |
+| **Admin Moderation** | **Seller Profile** |
+| ![Admin overview](docs/screenshots/admin-overview.jpg) | ![Seller profile](docs/screenshots/seller-profile.jpg) |
 | **User Profile** | **Mobile Layout** |
 | ![User profile](docs/screenshots/profile.jpg) | <img src="docs/screenshots/mobile.jpg" alt="Mobile layout" width="260" /> |
 
@@ -198,6 +213,14 @@ erDiagram
     USERS ||--o{ IDEMPOTENCY_KEYS : "holds"
     AUCTIONS ||--o{ IDEMPOTENCY_KEYS : "targets"
     USERS ||--o{ IMAGES : "uploads"
+    AUCTIONS ||--o{ AUTO_BIDS : "has"
+    USERS ||--o{ AUTO_BIDS : "sets"
+    USERS ||--o{ WATCHLIST : "watches"
+    AUCTIONS ||--o{ WATCHLIST : "watched in"
+    AUCTIONS ||--o| PAYMENTS : "paid by"
+    AUCTIONS ||--o| REVIEWS : "reviewed in"
+    USERS ||--o{ REVIEWS : "writes / receives"
+    USERS ||--o{ AUTH_TOKENS : "owns"
 
     USERS {
         int id PK
@@ -208,6 +231,10 @@ erDiagram
         string location
         string phone
         string avatar_url
+        string role "user | admin"
+        boolean is_banned
+        timestamptz email_verified_at
+        timestamptz tokens_valid_after "session cut-off"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -216,6 +243,8 @@ erDiagram
         int id PK
         int seller_id FK
         string title
+        string category
+        text_array gallery "extra photos"
         numeric starting_price
         numeric current_highest_bid
         int current_highest_bidder_id FK
@@ -225,6 +254,7 @@ erDiagram
         string status "ACTIVE | CLOSED"
         int version "OCC counter"
         timestamptz settled_at "exactly-once marker"
+        timestamptz removed_at "admin takedown"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -243,7 +273,7 @@ erDiagram
         int id PK
         int user_id FK
         int auction_id FK
-        string type "OUTBID | NEW_BID | AUCTION_WON | AUCTION_SOLD | AUCTION_UNSOLD | AUCTION_LOST"
+        string type "OUTBID | NEW_BID | AUCTION_WON | ENDING_SOON | PAYMENT_RECEIVED | ..."
         string title
         string body
         boolean is_read
@@ -268,6 +298,50 @@ erDiagram
         bytea data
         timestamptz created_at
     }
+
+    AUTO_BIDS {
+        int auction_id PK
+        int bidder_id PK
+        numeric max_amount
+        timestamptz created_at "earlier wins ties"
+    }
+
+    WATCHLIST {
+        int user_id PK
+        int auction_id PK
+        timestamptz created_at
+    }
+
+    PAYMENTS {
+        int id PK
+        int auction_id UK "one payment per auction"
+        int buyer_id FK
+        int seller_id FK
+        numeric amount
+        string provider "razorpay | demo"
+        string provider_order_id
+        string provider_payment_id
+        string status "CREATED | PAID"
+        timestamptz paid_at
+    }
+
+    REVIEWS {
+        int id PK
+        int auction_id UK
+        int reviewer_id FK
+        int seller_id FK
+        smallint rating "1 to 5"
+        text comment
+    }
+
+    AUTH_TOKENS {
+        int id PK
+        int user_id FK
+        string purpose "VERIFY_EMAIL | RESET_PASSWORD"
+        string token_hash UK "SHA-256, raw token only in the email"
+        timestamptz expires_at
+        timestamptz used_at "single use"
+    }
 ```
 
 ### Database Migrations
@@ -279,6 +353,7 @@ erDiagram
 | `004_add_notifications_and_settlement.sql` | `notifications` table and `settled_at` settlement marker |
 | `005_add_user_profile_fields.sql` | User profile fields (bio, location, phone, avatar) |
 | `006_add_images.sql` | `images` table for uploaded listing photos |
+| `007_marketplace_features.sql` | Roles, bans, email verification, categories, galleries, auto-bids, watchlist, payments, reviews and email tokens |
 
 All migrations are additive and idempotent (`IF NOT EXISTS`). `database/schema.sql` already includes every migration for fresh installations.
 
@@ -296,7 +371,13 @@ All migrations are additive and idempotent (`IF NOT EXISTS`). `database/schema.s
 | Settlement | `pg_try_advisory_xact_lock` + `settled_at` | Each auction is settled and announced exactly once |
 | Event delivery | `pg_notify` inside the transaction | Only committed state is broadcast to clients |
 | Seller edits | `SELECT ... FOR UPDATE` before the "no bids yet" check | An edit or deletion can never race a bid |
+| Auto-bid resolution | Proxy replies computed in integer paise inside the bid's locked transaction, timestamped with `clock_timestamp()` | Automatic bids keep the increment rule and their real order |
+| Payments | `UNIQUE (auction_id)` plus a conditional `UPDATE ... WHERE status <> 'PAID'` | An item can be paid for once, even with double clicks |
+| Reminders and tokens | `UPDATE ... RETURNING` to claim work atomically | Each reminder is sent once; each email link works once |
+| Moderation | Listing removal takes the same row lock as bidding | No bid can slip in while a listing is taken down |
 | Production safety | Benchmark modes (`?strategy=`, `?anti_sniping=`) disabled when `NODE_ENV=production` | Clients cannot bypass the row lock |
+
+**Running several API instances.** Bidding, settlement, reminders and live events already coordinate through PostgreSQL (row locks, advisory locks and `LISTEN/NOTIFY`), so they stay correct with any number of instances. Two small pieces are kept in each instance's memory for speed: the rate limiter and a 5-second cache of account status. Behind a load balancer these would move to a shared store such as Redis.
 
 ---
 
@@ -320,7 +401,7 @@ The backend container applies the schema automatically on every start (`npm run 
 | **Seller** | `alice@bidzone.local` | `password123` |
 | **Bidder 1** | `bob@bidzone.local` | `password123` |
 | **Bidder 2** | `charlie@bidzone.local` | `password123` |
-| **Evaluator** | `demo@bidzone.local` | `password123` |
+| **Evaluator (Admin)** | `demo@bidzone.local` | `password123` |
 
 To observe real-time behaviour, sign in as two different bidders in separate browser sessions, open the same auction and place a bid from one session.
 
@@ -376,6 +457,12 @@ npm run dev
 | `SETTLEMENT_SCHEDULER` | Backend | `on` | Set to `off` to disable automatic settlement |
 | `SETTLEMENT_INTERVAL_MS` | Backend | `15000` | Settlement sweep interval |
 | `PUBLIC_API_URL` | Backend | Detected | Public API address used in photo links, only needed if a proxy reports the wrong host |
+| `APP_URL` | Backend | First `CORS_ORIGIN` | Frontend address used in email links |
+| `BREVO_API_KEY`, `MAIL_FROM` | Backend | Not set | Outgoing email through Brevo's HTTPS API (works where SMTP ports are blocked); without it, emails are written to the server log |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Backend | Not set | Alternative SMTP email, for hosts that allow SMTP ports |
+| `REQUIRE_EMAIL_VERIFICATION` | Backend | `false` | When `true`, unconfirmed accounts cannot bid or list items |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Backend | Not set | Razorpay keys; without them, payments run in demo mode |
+| `SENTRY_DSN` | Backend | Not set | Optional error monitoring |
 | `VITE_API_URL` | Frontend | `http://localhost:5000/api` | Backend base URL |
 
 For production hosting (Render, Neon, Vercel), see [`DEPLOYMENT.md`](DEPLOYMENT.md).
@@ -409,7 +496,19 @@ node scripts/security-idor-test.js
 
 # 7. Exactly-Once Settlement (Advisory Locks) & Anti-Sniping Test
 node scripts/settlement-and-sniping-test.js
+
+# 8. Marketplace features: auto-bid duels and races, watchlist reminders,
+#    payments, reviews, admin moderation, email verification and password reset (62 checks)
+node scripts/features-test.js
+
+# 9. Bid-storm load test: N users on ONE auction, then integrity checks
+node scripts/load-test.js --users 200 --seconds 20
+
+# 10. End-to-end browser tests (Playwright, desktop and mobile)
+cd ../frontend && npx playwright test
 ```
+
+A [k6](https://k6.io) version of the bid storm is in [`loadtest/bid-storm.k6.js`](loadtest/bid-storm.k6.js). Interactive API documentation (Swagger UI) is served at `/api/docs`.
 
 > **Note:** `settlement-and-sniping-test.js` intentionally moves an auction's end time into the past. Running `consistency-check.js` afterwards on the same database will report that test auction as a time-window violation; this is expected test data.
 
@@ -446,18 +545,35 @@ Full report: [`docs/evidence/03-concurrency-benchmark.md`](docs/evidence/03-conc
 
 Full plan: [`docs/evidence/04-explain-analyze.txt`](docs/evidence/04-explain-analyze.txt)
 
+### D. Bid-Storm Load Test
+200 users bid on **the same auction** for 20 seconds (two of them through auto-bids), so every request competes for one row lock:
+
+| Metric | Result |
+| :--- | :--- |
+| Bid requests | 6,291 in 20.4 s (308 per second) |
+| Accepted bids | 138 (each at least one increment above the previous) |
+| Server errors | 0 |
+| Latency p50 / p95 / p99 | 351 / 524 / 661 ms |
+| Duplicate or out-of-order accepted bids | 0 |
+
+Most requests are correctly rejected as `BID_TOO_LOW` because everyone races to beat the same price. Measured on 2 CPU cores with the API and PostgreSQL on one machine. Full report: [`docs/load-test-report.md`](docs/load-test-report.md)
+
 ---
 
 ## 11. API Specification & Error Contract
 
-Base URL: `http://localhost:5000/api`. Endpoints marked *Authenticated* require `Authorization: Bearer <token>`.
+Base URL: `http://localhost:5000/api`. Endpoints marked *Authenticated* require `Authorization: Bearer <token>`. Try every endpoint in the browser with Swagger UI at **`/api/docs`** (OpenAPI spec at `/api/openapi.json`).
 
 ### Authentication & Profile
 | Method | Endpoint | Description | Status Codes |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/auth/register` | Register new user | `201`, `400`, `409`, `429` |
 | `POST` | `/api/auth/login` | Login user & issue JWT | `200`, `400`, `401`, `429` |
-| `GET` | `/api/auth/me` | Current user (Authenticated) | `200`, `401`, `404` |
+| `GET` | `/api/auth/me` | Current user (Authenticated) | `200`, `401`, `403`, `404` |
+| `POST` | `/api/auth/verify-email` | Confirm an email with the emailed token | `200`, `400`, `429` |
+| `POST` | `/api/auth/resend-verification` | Send a new confirmation email (Authenticated) | `200`, `401`, `429` |
+| `POST` | `/api/auth/forgot-password` | Email a reset link (same answer for unknown emails) | `200`, `400`, `429` |
+| `POST` | `/api/auth/reset-password` | Set a new password with the emailed token; signs out all sessions | `200`, `400`, `429` |
 | `GET` | `/api/profile` | Profile details & activity statistics (Authenticated) | `200`, `401`, `404` |
 | `PATCH` | `/api/profile` | Update name, email, phone, location, bio, avatar (Authenticated) | `200`, `400`, `401`, `409` |
 | `PUT` | `/api/profile/password` | Change password; requires current password (Authenticated) | `200`, `400`, `401` |
@@ -465,13 +581,20 @@ Base URL: `http://localhost:5000/api`. Endpoints marked *Authenticated* require 
 ### Auctions & Bidding
 | Method | Endpoint | Description | Status Codes |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/auctions` | Browse auctions (`search`, `status`, `sort`) | `200` |
+| `GET` | `/api/auctions` | Browse auctions (`search`, `status`, `category`, `sort`) | `200` |
+| `GET` | `/api/categories` | List categories | `200` |
 | `GET` | `/api/auctions/:id` | Get auction details & highest bid | `200`, `404` |
 | `POST` | `/api/auctions` | Create new auction (Authenticated) | `201`, `400`, `401` |
 | `PUT` | `/api/auctions/:id` | Update auction (Owner only) | `200`, `400`, `403`, `404`, `409` |
 | `DELETE` | `/api/auctions/:id` | Delete auction (Owner only) | `200`, `403`, `404`, `409` |
 | `POST` | `/api/auctions/:id/bids` | Place concurrency-safe bid (Authenticated, supports `Idempotency-Key`) | `201`, `400`, `403`, `404`, `409`, `429` |
 | `GET` | `/api/auctions/:id/bids` | View bid history | `200` |
+| `PUT` | `/api/auctions/:id/auto-bid` | Set or change my auto-bid maximum (Authenticated, row-locked) | `200`, `400`, `403`, `404`, `409`, `429` |
+| `DELETE` | `/api/auctions/:id/auto-bid` | Turn off my auto-bid (Authenticated) | `200`, `401` |
+| `GET` | `/api/auctions/:id/price-history` | Accepted bids in time order | `200`, `404` |
+| `GET` | `/api/auctions/:id/me` | My watching, auto-bid, payment and review state (Authenticated) | `200`, `401` |
+| `POST` / `DELETE` | `/api/auctions/:id/watch` | Watch or unwatch (Authenticated) | `200`, `401`, `404` |
+| `GET` | `/api/watchlist` | My watchlist (Authenticated) | `200`, `401` |
 | `GET` | `/api/my-auctions` | Auctions listed by the current user (Authenticated) | `200`, `401` |
 | `GET` | `/api/my-bids` | Auctions the current user has bid on (Authenticated) | `200`, `401` |
 | `POST` | `/api/auctions/:id/settle` | Manually settle an expired auction (Seller only, Advisory Lock) | `200`, `401`, `403`, `404`, `500` |
@@ -481,11 +604,30 @@ Base URL: `http://localhost:5000/api`. Endpoints marked *Authenticated* require 
 | Method | Endpoint | Description | Status Codes |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/activity` | Latest accepted bids across all auctions (activity feed) | `200` |
-| `GET` | `/api/stream?token=<jwt>` | Server-Sent Events stream (`bid`, `closed`, `notification`) | `200` |
+| `GET` | `/api/stream?token=<jwt>` | Server-Sent Events stream (`bid`, `closed`, `paid`, `notification`) | `200` |
 | `GET` | `/api/notifications` | Latest notifications & unread count (Authenticated) | `200`, `401` |
 | `POST` | `/api/notifications/:id/read` | Mark a notification as read (Authenticated) | `200`, `401`, `404` |
 | `POST` | `/api/notifications/read-all` | Mark all notifications as read (Authenticated) | `200`, `401` |
 | `GET` | `/api/health` | API and database health check | `200` |
+
+### Payments, Reviews & Profiles
+| Method | Endpoint | Description | Status Codes |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/payments/config` | Payment mode (`razorpay` or `demo`) | `200` |
+| `POST` | `/api/auctions/:id/payment/order` | Start paying for a won auction (Winner only) | `200`, `403`, `409`, `502` |
+| `POST` | `/api/auctions/:id/payment/verify` | Confirm the payment; Razorpay signature checked on the server | `200`, `400`, `403`, `409` |
+| `GET` | `/api/payments/mine` | My purchases and sales (Authenticated) | `200`, `401` |
+| `POST` | `/api/auctions/:id/review` | Review the seller (Winner only, after paying) | `201`, `400`, `403`, `409` |
+| `GET` | `/api/users/:id` | Public seller profile with rating, reviews and listings | `200`, `404` |
+
+### Admin (Admin role only)
+| Method | Endpoint | Description | Status Codes |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/admin/stats` | Platform statistics | `200`, `403` |
+| `GET` | `/api/admin/users` | List and search users | `200`, `403` |
+| `POST` | `/api/admin/users/:id/ban` | Suspend or restore an account (takes effect immediately) | `200`, `400`, `403`, `404` |
+| `GET` | `/api/admin/auctions` | List and search all listings | `200`, `403` |
+| `POST` | `/api/admin/auctions/:id/remove` | Take a listing down with a reason | `200`, `400`, `403`, `404`, `409` |
 
 ### Photos
 | Method | Endpoint | Description | Status Codes |
@@ -512,7 +654,7 @@ Other endpoints return the error code in an `error` field, with an optional `fie
 }
 ```
 
-Error codes handled by clients: `BID_TOO_LOW`, `AUCTION_CLOSED`, `AUCTION_NOT_STARTED`, `SELLER_CANNOT_BID`, `AUCTION_HAS_BIDS`, `INVALID_CREDENTIALS`, `EMAIL_TAKEN`, `WRONG_PASSWORD`, `FORBIDDEN`, `NOT_FOUND`, `VALIDATION_ERROR`, `SERVER_ERROR`.
+Error codes handled by clients: `BID_TOO_LOW`, `AUCTION_CLOSED`, `AUCTION_NOT_STARTED`, `SELLER_CANNOT_BID`, `AUCTION_HAS_BIDS`, `INVALID_CREDENTIALS`, `ACCOUNT_SUSPENDED`, `EMAIL_NOT_VERIFIED`, `INVALID_TOKEN`, `EMAIL_TAKEN`, `WRONG_PASSWORD`, `NOT_SETTLED`, `ALREADY_PAID`, `INVALID_SIGNATURE`, `ALREADY_REVIEWED`, `FORBIDDEN`, `NOT_FOUND`, `VALIDATION_ERROR`, `RATE_LIMITED`, `SERVER_ERROR`.
 
 ---
 
@@ -521,13 +663,14 @@ Error codes handled by clients: `BID_TOO_LOW`, `AUCTION_CLOSED`, `AUCTION_NOT_ST
 ```text
 bidzone-auction-platform/
 ├── backend/
-│   ├── scripts/            # Concurrency, consistency, security, benchmark & settlement suites
+│   ├── scripts/            # Concurrency, consistency, security, settlement, feature & load test suites
 │   └── src/
-│       ├── controllers/    # auth, profile, auctions, bids, notifications
+│       ├── controllers/    # auth, profile, auctions, bids, market, payments, admin, notifications
+│       ├── docs/           # OpenAPI description (Swagger UI at /api/docs)
 │       ├── db/             # PostgreSQL connection pool
 │       ├── middleware/     # JWT authentication, security headers, rate limiting
 │       ├── routes/         # REST and Server-Sent Events routes
-│       ├── services/       # Live events hub (LISTEN/NOTIFY → SSE), notification service
+│       ├── services/       # Live events hub, notifications, proxy bidding, email, monitoring
 │       ├── utils/          # JWT helpers
 │       ├── workers/        # Settlement worker and scheduler (advisory locks)
 │       ├── config.js       # Environment loading and production checks
@@ -536,21 +679,23 @@ bidzone-auction-platform/
 ├── database/
 │   ├── schema.sql          # Complete schema (includes all migrations)
 │   ├── seed.sql            # Demo users and auctions
-│   └── migrations/         # 001 to 006
+│   └── migrations/         # 001 to 007
 ├── frontend/
+│   ├── e2e/                # Playwright end-to-end tests
 │   ├── public/             # Logo, favicon, app icons, web manifest
 │   └── src/
 │       ├── components/     # UI primitives, navigation, auction cards, notifications, search
 │       ├── context/        # Authentication, live events and theme providers
 │       ├── hooks/          # Live countdown hook
 │       ├── layouts/        # Application shell
-│       ├── pages/          # Home, Browse, Auction, Create, Dashboards, Profile, Auth
+│       ├── pages/          # Home, Browse, Auction, Create, Dashboards, Watchlist, Seller, Admin, Profile, Auth
 │       ├── services/       # API client
 │       └── utils/          # Formatting helpers
 ├── docs/
 │   ├── evidence/           # Recorded test and benchmark outputs
 │   └── screenshots/
-├── .github/workflows/      # Continuous integration
+├── loadtest/               # k6 bid-storm script
+├── .github/workflows/      # CI: database, concurrency, feature, load and browser tests
 ├── docker-compose.yml      # One-command local stack
 ├── render.yaml             # Render blueprint (API + PostgreSQL)
 └── DEPLOYMENT.md           # Step-by-step production deployment guide
@@ -564,9 +709,12 @@ bidzone-auction-platform/
 * **SQL injection:** All queries use parameterized statements.
 * **Authorization:** Auction edits and deletions are restricted to the owner, sellers cannot bid on their own auctions, and manual settlement is restricted to the seller. Notification queries are always scoped to the authenticated user.
 * **Photo uploads:** The file type is identified from the file's own bytes, not the name or header; only JPEG, PNG and WebP are accepted (SVG is rejected because it can carry scripts). Uploads require login, are limited to 3 MB and 30 per hour, and are re-encoded in the browser, which also strips location metadata.
+* **Account recovery:** Email links carry a random 256-bit token; only its SHA-256 hash is stored, links expire (24 hours to confirm, 30 minutes to reset) and work once. Forgot-password answers the same way whether or not the email exists, so it cannot be used to discover accounts.
+* **Session revocation:** Every request checks the account in the database (cached for 5 seconds), so suspending a user or resetting a password ends existing sessions at once, not when the 7-day token expires.
+* **Payments:** The browser's word is never trusted: Razorpay's HMAC signature is verified on the server with a timing-safe comparison, only the winner can pay, and the database allows one payment per auction.
 * **Profile updates:** Only whitelisted fields are writable; email uniqueness is enforced; avatar URLs must use `http` or `https`; password changes require the current password.
 * **Input validation:** Request bodies and route parameters are validated against the database limits, so malformed input returns `400`/`404` instead of a server error. Auction edits and deletions lock the auction row, so they cannot overwrite a concurrent bid.
-* **Rate limiting:** Login attempts are limited to 10 per email per IP every 15 minutes, bid attempts to 120 per user per minute, and in production sign-ups to 20 per IP per hour.
+* **Rate limiting:** Login attempts are limited to 10 per email per IP every 15 minutes, bid attempts to 120 per user per minute, auto-bid changes to 30 per minute, emails to 5 per hour, and in production sign-ups to 20 per IP per hour.
 * **Production mode (`NODE_ENV=production`):** The API refuses to start without a strong `JWT_SECRET`, restricts browser access to `CORS_ORIGIN`, and disables the benchmark-only bidding modes so the row lock cannot be bypassed.
 * **Secrets management:** `.env` files are excluded from version control; only `.env.example` templates are committed.
 * **Known trade-offs:** JWTs are stored in `localStorage` for simplicity (an `httpOnly` cookie would offer stronger XSS protection). The SSE stream receives the token as a query parameter because the browser `EventSource` API cannot set request headers.
@@ -586,5 +734,6 @@ BidZone is deployed as three parts:
 1. **Backend and database:** In Render, choose *New → Blueprint* and select this repository. The blueprint creates the database, sets `DATABASE_URL`, generates a `JWT_SECRET` and applies the schema on every deploy.
 2. **Frontend:** Import the repository in Vercel with the root directory set to `frontend`, and set `VITE_API_URL` to `https://<your-api>.onrender.com/api`.
 3. **Connect them:** Set `CORS_ORIGIN` on the Render service to the Vercel URL.
+4. **Optional services:** Add SMTP settings for real emails, Razorpay test keys for real checkout and `SENTRY_DSN` for error monitoring. For a database that never expires, point `DATABASE_URL` at a free Neon database.
 
 The full step-by-step guide, including demo data, verification and troubleshooting, is in [`DEPLOYMENT.md`](DEPLOYMENT.md).
