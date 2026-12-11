@@ -35,6 +35,34 @@ export const config = {
   // Behind a hosting proxy (Render, Railway, Nginx) so req.ip is the
   // real client address — needed for rate limiting.
   trustProxy: process.env.TRUST_PROXY ? process.env.TRUST_PROXY === "true" : isProd,
+
+  // Public address of the frontend, used in links inside emails.
+  // Defaults to the first CORS origin, then the Vite dev server.
+  appUrl: (process.env.APP_URL || list(process.env.CORS_ORIGIN)[0] || "http://localhost:5173").replace(/\/$/, ""),
+
+  // Outgoing email. BREVO_API_KEY sends over HTTPS (works on hosts that
+  // block SMTP ports, such as Render's free plan). Otherwise any SMTP
+  // provider can be used. With neither, emails are printed to the log.
+  brevoApiKey: process.env.BREVO_API_KEY || "",
+  smtp: {
+    host: process.env.SMTP_HOST || "",
+    port: Number(process.env.SMTP_PORT) || 587,
+    user: process.env.SMTP_USER || "",
+    pass: process.env.SMTP_PASS || "",
+    from: process.env.MAIL_FROM || "BidZone <no-reply@bidzone.local>",
+  },
+
+  // When true, unverified accounts cannot bid or list items.
+  requireEmailVerification: process.env.REQUIRE_EMAIL_VERIFICATION === "true",
+
+  // Razorpay test or live keys. Without them, payments run in demo mode.
+  razorpay: {
+    keyId: process.env.RAZORPAY_KEY_ID || "",
+    keySecret: process.env.RAZORPAY_KEY_SECRET || "",
+  },
+
+  // Optional error monitoring.
+  sentryDsn: process.env.SENTRY_DSN || "",
 };
 
 // Refuse to start a production server with a missing or weak JWT secret:

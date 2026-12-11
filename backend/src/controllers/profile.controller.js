@@ -1,12 +1,15 @@
 import bcrypt from "bcrypt";
 import pool from "../db/pool.js";
 import { signToken } from "../utils/jwt.js";
+import { sendVerificationEmail } from "../services/mailer.js";
+import { invalidateUserStatus } from "../middleware/auth.middleware.js";
 
 const SALT_ROUNDS = 10;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_RE = /^[+()\-\s\d]{6,30}$/;
 
-const PROFILE_COLUMNS = "id, name, email, bio, location, phone, avatar_url, created_at, updated_at";
+const PROFILE_COLUMNS =
+  "id, name, email, bio, location, phone, avatar_url, role, email_verified_at IS NOT NULL AS email_verified, created_at, updated_at";
 
 function bad(res, message, field) {
   return res.status(400).json({ error: "VALIDATION_ERROR", message, field });
@@ -97,12 +100,20 @@ export async function updateProfile(req, res) {
     }
 
     // Column names come from the fixed whitelist above, never from user input.
+    const current = await pool.query("SELECT email FROM users WHERE id = $1", [userId]);
+    const emailChanged = updates.email && updates.email !== current.rows[0]?.email;
     const sets = fields.map((f, i) => `${f} = $${i + 1}`).join(", ");
+    // A new email address has to be confirmed again.
+    const resetVerification = emailChanged ? ", email_verified_at = NULL" : "";
     const result = await pool.query(
-      `UPDATE users SET ${sets}, updated_at = now() WHERE id = $${fields.length + 1} RETURNING ${PROFILE_COLUMNS}`,
+      `UPDATE users SET ${sets}${resetVerification}, updated_at = now() WHERE id = $${fields.length + 1} RETURNING ${PROFILE_COLUMNS}`,
       [...fields.map((f) => updates[f]), userId]
     );
     const user = result.rows[0];
+    if (emailChanged) {
+      invalidateUserStatus(userId);
+      sendVerificationEmail(pool, user).catch((err) => console.error("verify email error:", err.message));
+    }
     // Fresh token so the email inside it matches the new one.
     res.json({ user, token: signToken(user), message: "Profile updated." });
   } catch (err) {
@@ -139,8 +150,14 @@ export async function changePassword(req, res) {
     }
 
     const hash = await bcrypt.hash(String(new_password), SALT_ROUNDS);
-    await pool.query("UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2", [hash, req.user.id]);
-    res.json({ success: true, message: "Password changed." });
+    // Signs out every other device: tokens issued before this second stop working.
+    const updated = await pool.query(
+      `UPDATE users SET password_hash = $1, tokens_valid_after = to_timestamp($3), updated_at = now()
+       WHERE id = $2 RETURNING id, email`,
+      [hash, req.user.id, Math.floor(Date.now() / 1000)]
+    );
+    invalidateUserStatus(req.user.id);
+    res.json({ success: true, message: "Password changed.", token: signToken(updated.rows[0]) });
   } catch (err) {
     console.error("changePassword error:", err.message);
     res.status(500).json({ error: "SERVER_ERROR", message: "Could not change password." });

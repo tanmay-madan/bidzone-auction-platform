@@ -1,5 +1,13 @@
 import { Router } from "express";
-import { register, login, me } from "../controllers/auth.controller.js";
+import {
+  register,
+  login,
+  me,
+  verifyEmail,
+  resendVerification,
+  forgotPassword,
+  resetPassword,
+} from "../controllers/auth.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 import { rateLimit } from "../middleware/security.js";
 import config from "../config.js";
@@ -24,6 +32,24 @@ const registerLimiter = config.isProd
 router.post("/auth/register", registerLimiter, register);
 router.post("/auth/login", loginLimiter, login);
 router.get("/auth/me", requireAuth, me);
+
+// Email links. Limited so nobody can flood an inbox or guess tokens.
+const emailLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  keyFn: (req) => `mail:${req.ip}:${String(req.body?.email || req.user?.id || "").toLowerCase()}`,
+  message: "Too many emails requested. Please try again in an hour.",
+});
+const tokenLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyFn: (req) => `token:${req.ip}`,
+  message: "Too many attempts. Please wait a few minutes.",
+});
+router.post("/auth/verify-email", tokenLimiter, verifyEmail);
+router.post("/auth/resend-verification", requireAuth, emailLimiter, resendVerification);
+router.post("/auth/forgot-password", emailLimiter, forgotPassword);
+router.post("/auth/reset-password", tokenLimiter, resetPassword);
 
 // Profile: view + edit own details, change password
 router.get("/profile", requireAuth, getProfile);
