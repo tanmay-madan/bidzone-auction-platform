@@ -82,6 +82,12 @@ jobs:
           echo ">>> 3. Running Settlement Advisory Locks & Anti-Sniping Suite..."
           node scripts/settlement-and-sniping-test.js
 
+          echo ">>> 4. Running Marketplace Feature Suite (auto-bid, payments, admin, auth)..."
+          node scripts/features-test.js
+
+          echo ">>> 5. Running Bid-Storm Load Test (100 users, 10 seconds)..."
+          node scripts/load-test.js --users 100 --seconds 10
+
           kill $SERVER_PID
         env:
           API_URL: http://localhost:5000/api
@@ -95,3 +101,90 @@ jobs:
         run: |
           cd frontend
           npm run build
+
+  e2e:
+    name: End-to-End Browser Tests (Playwright)
+    runs-on: ubuntu-latest
+    needs: test
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: bidzone
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: bidzone
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install Dependencies
+        run: |
+          cd backend && npm ci
+          cd ../frontend && npm ci
+
+      - name: Prepare Database
+        run: |
+          cd backend
+          npm run migrate
+          npm run seed
+
+      - name: Start API
+        run: |
+          cd backend
+          PORT=5000 JWT_SECRET=ci_e2e_secret_value_that_is_long_enough SETTLEMENT_INTERVAL_MS=3000 node src/server.js > api.log 2>&1 &
+          sleep 3
+          curl -sf http://localhost:5000/api/health
+
+      - name: Build Frontend
+        run: |
+          cd frontend
+          npm run build
+        env:
+          VITE_API_URL: http://localhost:5000/api
+
+      - name: Install Playwright Browser
+        run: |
+          cd frontend
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright Tests
+        run: |
+          cd frontend
+          npx playwright test
+        env:
+          CI: true
+
+      - name: Upload Playwright Report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            backend/api.log
+          retention-days: 7
