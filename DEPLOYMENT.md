@@ -1,12 +1,13 @@
 # Deploying BidZone
 
-This guide deploys BidZone with three free-tier services:
+This guide deploys BidZone with free-tier services:
 
 | Part | Service | What it runs |
 | :--- | :--- | :--- |
-| Database | **Render PostgreSQL** (or Neon) | PostgreSQL 16 |
+| Database | **Neon** (free, never expires) | PostgreSQL |
 | Backend | **Render Web Service** | Express API, live events, settlement scheduler |
 | Frontend | **Vercel** (or Netlify) | Static React build |
+| Email (optional) | **Brevo** (free, 300 emails a day) | Confirmation and password reset emails |
 
 Alternatively, the whole stack runs on any server with Docker (`docker compose up --build -d`).
 
@@ -26,26 +27,27 @@ Alternatively, the whole stack runs on any server with Docker (`docker compose u
 
 ### Option A: Blueprint (recommended)
 
-1. Render dashboard → **New → Blueprint** → select this repository.
-2. Render reads [`render.yaml`](render.yaml) and creates:
-   * `bidzone-db`: PostgreSQL database
-   * `bidzone-api`: the backend, with `DATABASE_URL` and a generated `JWT_SECRET` already set
-3. When asked for `CORS_ORIGIN`, leave it empty for now; it's set in Step 4.
-4. After the first deploy, open `https://<your-api>.onrender.com/api/health`. Expected:
+1. **Create the database on Neon:** sign up at [neon.tech](https://neon.tech), create a project (region close to Render, e.g. *AWS US West (Oregon)*), click **Connect**, turn **Connection pooling off** and copy the connection string. Its host must not contain `-pooler`, and you can remove `&channel_binding=require` from the end.
+2. **Keep it inside the free allowance:** in Neon, open **Computes → Edit** and set both the minimum and maximum size to **0.25 CU**.
+3. Render dashboard → **New → Blueprint** → select this repository. [`render.yaml`](render.yaml) creates `bidzone-api` with a generated `JWT_SECRET`.
+4. When asked, paste the Neon URL as `DATABASE_URL`, and leave `CORS_ORIGIN` empty for now (set in Step 4).
+5. After the first deploy, open `https://<your-api>.onrender.com/api/health`. Expected:
    ```json
    { "status": "ok", "database": "connected" }
    ```
-5. Load the demo data once, from your own computer. Copy the database's **External Database URL** from Render (database page → *Connect*), then run:
+6. Load the demo data once, from your own computer:
    ```bash
    cd backend
    npm install
-   DATABASE_URL="<external-database-url>" npm run seed
+   DATABASE_URL="<neon-direct-url>" npm run seed
    ```
-   On Windows PowerShell, set it first: `$env:DATABASE_URL="<external-database-url>"; npm run seed`
+   On Windows PowerShell: `$env:DATABASE_URL="<neon-direct-url>"; npm run seed`, then `Remove-Item Env:DATABASE_URL`.
+
+Never paste the database URL into chats, issues or commits: it contains the password. If it leaks, reset the password in Neon (**Roles → Reset password**) and update `DATABASE_URL` on Render.
 
 ### Option B: Manual setup
 
-1. **New → PostgreSQL** → create a database and copy its **Internal Database URL**.
+1. Create the Neon database as in Option A, steps 1 and 2.
 2. **New → Web Service** → this repository, with:
 
    | Setting | Value |
@@ -60,12 +62,11 @@ Alternatively, the whole stack runs on any server with Docker (`docker compose u
    | Key | Value |
    | :--- | :--- |
    | `NODE_ENV` | `production` |
-   | `DATABASE_URL` | Internal Database URL from step 1 |
-   | `DB_SSL` | `false` (Render internal URL only) |
+   | `DATABASE_URL` | Neon direct connection string from step 1 |
    | `JWT_SECRET` | The secret generated above |
    | `CORS_ORIGIN` | Set in Step 4 |
 
-> **Using Neon or Supabase instead?** Use the **direct** connection string, not the pooled one (Neon: the host without `-pooler`). Live updates use PostgreSQL `LISTEN/NOTIFY`, which connection poolers in transaction mode do not support. Keep SSL on (don't set `DB_SSL`).
+> **Using Supabase or another host?** Use the **direct** connection string, not the pooled one. Live updates use PostgreSQL `LISTEN/NOTIFY`, which connection poolers in transaction mode do not support. Keep SSL on (don't set `DB_SSL`).
 
 ---
 
@@ -141,7 +142,7 @@ Render's free plan blocks the SMTP ports (25, 465 and 587), so BidZone sends ema
 Set `REQUIRE_EMAIL_VERIFICATION=true` if unconfirmed accounts should not be able to bid or sell. On hosts that allow SMTP, the `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` and `SMTP_PASS` settings work instead of Brevo.
 
 ### Payments (Razorpay)
-Without keys, winners see a **demo checkout** that runs the same server checks without moving money.
+Without keys, winners see a **test checkout** that runs the same server checks without moving money.
 
 1. Sign up at [razorpay.com](https://razorpay.com), switch the dashboard to **Test Mode** and generate API keys.
 2. Add `RAZORPAY_KEY_ID` (starts with `rzp_test_`) and `RAZORPAY_KEY_SECRET` on Render.
@@ -152,9 +153,9 @@ Create a free Node.js project at [sentry.io](https://sentry.io) and set `SENTRY_
 
 ---
 
-## 7. A Database That Never Expires (Neon)
+## 7. Moving an Existing Render Database to Neon
 
-Render's free PostgreSQL is deleted 30 days after creation. [Neon](https://neon.tech)'s free plan does not expire, and the backend can stay on Render.
+Render's free PostgreSQL is deleted 30 days after creation. [Neon](https://neon.tech)'s free plan does not expire, and the backend can stay on Render. New deployments following Section 2 already use Neon.
 
 1. Create a Neon project (region close to your Render region, e.g. *AWS US West (Oregon)*).
 2. On the project dashboard, click **Connect** and turn **Connection pooling off**. Copy that **direct** URL (its host has no `-pooler`). Live updates use `LISTEN/NOTIFY`, which pooled connections do not support.
@@ -195,8 +196,9 @@ With `NODE_ENV=production` the API:
 ## 10. Notes and Limitations
 
 * **Free-tier sleep:** Render's free web services sleep after 15 minutes without traffic. The first request afterwards can take 30 to 60 seconds, and live connections reconnect automatically once the service is awake. Open the site a minute before a demo.
-* **Demo data ages:** Seed auctions are created relative to the time `npm run seed` runs, so they end after a few days. Before a demo, create fresh auctions from the UI.
+* **Demo data ages:** Seed auctions end a few days after `npm run seed` runs. To bring them back, log in as `demo@bidzone.local`, open **Admin → Listings** and click **Relist unsold auctions**; every ended auction without bids reopens for 2 to 7 days.
+* **Neon compute allowance:** The free plan includes 100 CU-hours a month, about 400 hours at 0.25 CU. While the API is awake, its settlement scheduler keeps the database active, so do **not** add an uptime monitor that keeps Render awake around the clock; letting both sleep when idle keeps the project free.
 * **Photo storage:** Uploaded photos are stored in PostgreSQL, so they survive redeploys (Render's free web services have no permanent disk). Photos are compressed to roughly 100 to 300 KB in the browser, so the 1 GB free database holds thousands of listings. If photo links ever show the wrong address, set `PUBLIC_API_URL` to `https://<your-api>.onrender.com/api`.
 * **Single API instance:** Rate-limit counters and a 5-second account-status cache are kept in memory. Bidding, settlement, reminders and live events already work across several instances (row locks, advisory locks and `LISTEN/NOTIFY`); the two in-memory pieces would move to a shared store such as Redis.
-* **Razorpay amounts:** Test mode may limit a single payment (often ₹5,00,000). Very expensive demo items can exceed it; the demo checkout has no limit.
+* **Razorpay amounts:** Test mode may limit a single payment (often ₹5,00,000). Very expensive demo items can exceed it; the test checkout has no limit.
 * **Benchmarks and evidence scripts** are meant for local or CI runs, not against the production deployment.

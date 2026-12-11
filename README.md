@@ -101,9 +101,9 @@ BidZone solves this at the database layer:
 | Categories | Nine categories with one-tap filters on the Browse page |
 | Discovery | Search, status and category filters, sorting by end time, newest, price or popularity, and `Ctrl / ⌘ + K` quick search |
 | Watchlist | Save auctions with one tap and see them on a dedicated page |
-| Payments | Winners pay with Razorpay (UPI, cards, netbanking); a demo checkout runs when no keys are configured |
+| Payments | Winners pay with Razorpay (UPI, cards, netbanking); a test checkout runs when no keys are configured |
 | Reviews & seller profiles | Winners rate the seller after paying; public seller pages show rating, reviews and listings |
-| Admin moderation | Platform statistics, account suspension and listing removal with a reason sent to everyone involved |
+| Admin moderation | Platform statistics, account suspension, listing removal with a reason sent to everyone involved, and one-click relisting of unsold auctions |
 | Dashboards | *My Bids* (Winning / Outbid / Won / Lost) and *My Auctions* (seller statistics) |
 | Authentication | bcrypt password hashing and JWT-based sessions |
 | Account recovery | Email confirmation, forgot password and single-use reset links; a password change signs out other devices |
@@ -627,6 +627,7 @@ Base URL: `http://localhost:5000/api`. Endpoints marked *Authenticated* require 
 | `GET` | `/api/admin/users` | List and search users | `200`, `403` |
 | `POST` | `/api/admin/users/:id/ban` | Suspend or restore an account (takes effect immediately) | `200`, `400`, `403`, `404` |
 | `GET` | `/api/admin/auctions` | List and search all listings | `200`, `403` |
+| `POST` | `/api/admin/auctions/relist-unsold` | Reopen ended auctions that got no bids, with new dates | `200`, `403` |
 | `POST` | `/api/admin/auctions/:id/remove` | Take a listing down with a reason | `200`, `400`, `403`, `404`, `409` |
 
 ### Photos
@@ -727,13 +728,15 @@ BidZone is deployed as three parts:
 
 | Part | Platform | Configuration |
 | :--- | :--- | :--- |
-| Database | Render PostgreSQL | Created by [`render.yaml`](render.yaml) |
-| Backend API | Render Web Service | `npm run migrate && npm start`, health check `/api/health` |
+| Database | Neon PostgreSQL (free, no expiry) | Direct (non-pooled) connection string |
+| Backend API | Render Web Service | [`render.yaml`](render.yaml): `npm run migrate && npm start`, health check `/api/health` |
 | Frontend | Vercel | Root directory `frontend`, `VITE_API_URL` set to the API URL |
+| Email | Brevo (free, 300 emails a day) | Sent over HTTPS, which Render's free plan allows |
 
-1. **Backend and database:** In Render, choose *New → Blueprint* and select this repository. The blueprint creates the database, sets `DATABASE_URL`, generates a `JWT_SECRET` and applies the schema on every deploy.
-2. **Frontend:** Import the repository in Vercel with the root directory set to `frontend`, and set `VITE_API_URL` to `https://<your-api>.onrender.com/api`.
-3. **Connect them:** Set `CORS_ORIGIN` on the Render service to the Vercel URL.
-4. **Optional services:** Add SMTP settings for real emails, Razorpay test keys for real checkout and `SENTRY_DSN` for error monitoring. For a database that never expires, point `DATABASE_URL` at a free Neon database.
+1. **Database:** Create a free Neon project and copy its **direct** connection string (connection pooling off), because live updates use `LISTEN/NOTIFY`.
+2. **Backend:** In Render, choose *New → Blueprint* and select this repository. Paste the Neon URL as `DATABASE_URL`; the blueprint generates a `JWT_SECRET` and applies the schema on every deploy.
+3. **Frontend:** Import the repository in Vercel with the root directory set to `frontend`, and set `VITE_API_URL` to `https://<your-api>.onrender.com/api`.
+4. **Connect them:** Set `CORS_ORIGIN` on the Render service to the Vercel URL.
+5. **Optional services:** `BREVO_API_KEY` and `MAIL_FROM` for real emails, Razorpay test keys for the real checkout and `SENTRY_DSN` for error monitoring.
 
 The full step-by-step guide, including demo data, verification and troubleshooting, is in [`DEPLOYMENT.md`](DEPLOYMENT.md).
