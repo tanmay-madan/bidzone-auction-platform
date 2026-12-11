@@ -9,7 +9,7 @@ import {
   deleteAuction,
 } from "../controllers/auctions.controller.js";
 import { placeBid, bidHistory, myBids, recentActivity } from "../controllers/bids.controller.js";
-import { requireAuth } from "../middleware/auth.middleware.js";
+import { requireAuth, requireVerifiedEmail } from "../middleware/auth.middleware.js";
 import { rateLimit, validateIdParam } from "../middleware/security.js";
 import { settleAuction, settleAllExpiredAuctions } from "../workers/settlement.worker.js";
 
@@ -34,11 +34,11 @@ router.get("/auctions/mine", requireAuth, myAuctions); // alias per spec
 router.get("/my-bids", requireAuth, myBids);
 router.get("/bids/mine", requireAuth, myBids); // alias per spec
 router.get("/auctions/:id", getAuction);
-router.post("/auctions", requireAuth, createAuction);
+router.post("/auctions", requireAuth, requireVerifiedEmail, createAuction);
 router.put("/auctions/:id", requireAuth, updateAuction);
 router.delete("/auctions/:id", requireAuth, deleteAuction);
 
-router.post("/auctions/:id/bids", requireAuth, bidLimiter, placeBid);
+router.post("/auctions/:id/bids", requireAuth, requireVerifiedEmail, bidLimiter, placeBid);
 router.get("/auctions/:id/bids", bidHistory);
 
 // Settlement routes with advisory locking protection.

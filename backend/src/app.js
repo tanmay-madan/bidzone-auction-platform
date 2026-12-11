@@ -6,6 +6,8 @@ import authRoutes from "./routes/auth.routes.js";
 import auctionsRoutes from "./routes/auctions.routes.js";
 import liveRoutes from "./routes/live.routes.js";
 import imagesRoutes from "./routes/images.routes.js";
+import marketRoutes from "./routes/market.routes.js";
+import docsRoutes from "./routes/docs.routes.js";
 import { jsonErrorHandler, securityHeaders } from "./middleware/security.js";
 
 const app = express();
@@ -34,6 +36,8 @@ app.use("/api", authRoutes);
 app.use("/api", auctionsRoutes);
 app.use("/api", liveRoutes); // SSE stream + notifications
 app.use("/api", imagesRoutes); // listing photo uploads
+app.use("/api", marketRoutes); // auto-bid, watchlist, payments, reviews, admin
+app.use("/api", docsRoutes); // OpenAPI spec + Swagger UI at /api/docs
 
 app.get("/", (req, res) => {
   res.json({ message: "BidZone API is running" });

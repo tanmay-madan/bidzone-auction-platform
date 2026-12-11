@@ -2,6 +2,7 @@ import pool from "../db/pool.js";
 import config from "../config.js";
 import { publishEvent } from "../services/events.js";
 import { createNotification, inr } from "../services/notifications.js";
+import { announceBids, resolveProxyBids } from "../services/proxyBidding.js";
 
 // Phase 1: after an accepted bid, tell the previous leader they were
 // outbid, tell the seller about the new bid, and broadcast the new
@@ -422,12 +423,13 @@ export async function placeBid(req, res) {
       });
     }
 
-    // Authoritative time check: server clock at transaction time
+    // Authoritative time check: the database clock at the moment the lock
+    // was granted (a bid that waited past the end time is rejected).
     const timeCheck = await client.query(
       `SELECT
-         now() < $1::timestamptz AS not_started,
-         now() >= $2::timestamptz AS ended,
-         EXTRACT(EPOCH FROM ($2::timestamptz - now())) * 1000 AS remaining_ms`,
+         clock_timestamp() < $1::timestamptz AS not_started,
+         clock_timestamp() >= $2::timestamptz AS ended,
+         EXTRACT(EPOCH FROM ($2::timestamptz - clock_timestamp())) * 1000 AS remaining_ms`,
       [auction.starts_at, auction.ends_at]
     );
     const { not_started: notStarted, ended, remaining_ms: remainingMsRaw } = timeCheck.rows[0];
@@ -447,8 +449,8 @@ export async function placeBid(req, res) {
 
     if (rejectionCode) {
       await client.query(
-        `INSERT INTO bids (auction_id, bidder_id, amount, status, reason)
-         VALUES ($1, $2, $3, 'REJECTED', $4)`,
+        `INSERT INTO bids (auction_id, bidder_id, amount, status, reason, created_at)
+         VALUES ($1, $2, $3, 'REJECTED', $4, clock_timestamp())`,
         [auctionId, bidderId, amount, rejectionCode]
       );
 
@@ -502,9 +504,11 @@ export async function placeBid(req, res) {
     }
 
     // Accepted: insert the bid and update the auction's state atomically
+    // clock_timestamp() records when the bid actually got the lock, not
+    // when its transaction began, so bid times follow the real order.
     const bidResult = await client.query(
-      `INSERT INTO bids (auction_id, bidder_id, amount, status)
-       VALUES ($1, $2, $3, 'ACCEPTED')
+      `INSERT INTO bids (auction_id, bidder_id, amount, status, created_at)
+       VALUES ($1, $2, $3, 'ACCEPTED', clock_timestamp())
        RETURNING id`,
       [auctionId, bidderId, amount]
     );
@@ -518,27 +522,36 @@ export async function placeBid(req, res) {
       [amount, bidderId, auctionId]
     );
 
-    await afterAcceptedBid(client, {
+    // Other bidders' auto-bids may answer this bid inside the same
+    // locked transaction.
+    const proxy = await resolveProxyBids(client, auctionId, auction.seller_id);
+    await announceBids(client, {
       auction,
       auctionId,
-      bidderId,
-      amount,
+      involved: [bidderId, ...proxy.bidders],
+      autoBidders: proxy.bidders,
+      finalLeader: proxy.finalLeader,
+      finalPrice: proxy.finalPrice,
       endsAt: finalEndsAt,
       extended,
     });
+    const outbidByAuto = proxy.finalLeader !== bidderId;
 
     const body = {
       success: true,
-      message: extended
-        ? "Bid placed successfully (auction extended by 2 minutes via anti-sniping)"
-        : "Bid placed successfully",
+      message: outbidByAuto
+        ? "Your bid was placed, but another bidder's auto-bid is higher."
+        : extended
+          ? "Bid placed successfully (auction extended by 2 minutes via anti-sniping)"
+          : "Bid placed successfully",
       bid: { id: bidResult.rows[0].id, auction_id: auctionId, amount },
       auction: {
-        current_highest_bid: amount,
-        current_highest_bidder_id: bidderId,
+        current_highest_bid: proxy.finalPrice,
+        current_highest_bidder_id: proxy.finalLeader,
         ends_at: finalEndsAt,
         anti_sniping_extended: extended,
       },
+      outbid_by_auto_bid: outbidByAuto,
     };
 
     if (idemKey) {

@@ -4,6 +4,9 @@ import app from "./app.js";
 import pool from "./db/pool.js";
 import { startEventListener, stopEventListener } from "./services/events.js";
 import { startSettlementScheduler } from "./workers/settlement.worker.js";
+import { initMonitoring } from "./services/monitoring.js";
+
+await initMonitoring();
 
 const PORT = config.port;
 

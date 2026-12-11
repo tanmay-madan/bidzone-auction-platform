@@ -15,6 +15,7 @@
 import pool from "../db/pool.js";
 import { publishEvent } from "../services/events.js";
 import { createNotification, inr } from "../services/notifications.js";
+import { sendEndingSoonReminders } from "../controllers/market.controller.js";
 
 /**
  * Settles a single expired auction with exactly-once guarantee using PostgreSQL
@@ -196,6 +197,8 @@ export function startSettlementScheduler() {
       if (settled.length) {
         console.log(`Settlement: closed ${settled.length} auction(s):`, settled.map((o) => o.auctionId).join(", "));
       }
+      const reminders = await sendEndingSoonReminders();
+      if (reminders) console.log(`Sent ${reminders} "ending soon" reminder(s) to watchers`);
     } catch (err) {
       console.error("settlement sweep error:", err.message);
     } finally {

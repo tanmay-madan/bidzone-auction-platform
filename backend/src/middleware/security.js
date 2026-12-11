@@ -1,4 +1,5 @@
 // Small, dependency-free hardening helpers.
+import { captureError } from "../services/monitoring.js";
 
 // Basic security headers for a JSON API.
 export function securityHeaders(req, res, next) {
@@ -65,5 +66,6 @@ export function jsonErrorHandler(err, req, res, next) {
     return res.status(403).json({ error: "CORS_NOT_ALLOWED", message: "This origin is not allowed." });
   }
   console.error("Unhandled error:", err);
+  captureError(err, req);
   return res.status(500).json({ error: "SERVER_ERROR", message: "Something went wrong." });
 }
