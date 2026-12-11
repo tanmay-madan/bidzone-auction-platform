@@ -155,12 +155,19 @@ BidZone solves this at the database layer:
 | ![Auto-bid, photo gallery and price chart](docs/screenshots/auto-bid-gallery.jpg) | ![Payment and review](docs/screenshots/payment-review.jpg) |
 | **Admin Moderation** | **Seller Profile** |
 | ![Admin overview](docs/screenshots/admin-overview.jpg) | ![Seller profile](docs/screenshots/seller-profile.jpg) |
-| **Listing an Item (Photos & Categories)** | **Confirmation Email (Sent via Brevo)** |
-| ![Create listing with photo gallery](docs/screenshots/create-listing.jpg) | <img src="docs/screenshots/email-brevo.jpg" alt="Confirmation email sent through Brevo" width="300" /> |
-| **User Profile** | **Mobile Layout** |
-| ![User profile](docs/screenshots/profile.jpg) | <img src="docs/screenshots/mobile.jpg" alt="Mobile layout" width="260" /> |
+| **Listing an Item (Photos & Categories)** | **User Profile** |
+| ![Create listing with photo gallery](docs/screenshots/create-listing.jpg) | ![User profile](docs/screenshots/profile.jpg) |
 
-*Screenshots were captured in an offline environment; product images are rendered as generated placeholders.*
+### Emails & Mobile
+
+Real emails delivered by the live deployment through Brevo, and the mobile layout.
+
+| Confirmation Email | Password Reset Email | Mobile Layout |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/email-brevo.jpg" alt="Confirmation email sent through Brevo" width="260" /> | <img src="docs/screenshots/email-reset.jpg" alt="Password reset email sent through Brevo" width="260" /> | <img src="docs/screenshots/mobile.jpg" alt="Mobile layout" width="230" /> |
+| Sent on sign-up; the link confirms the address and expires after 24 hours | Sent from *Forgot password*; the link works once and expires after 30 minutes | Responsive layout with bottom tab bar |
+
+*Product images in the app screenshots are generated placeholders. Personal details in the email screenshots are blurred.*
 
 ---
 
