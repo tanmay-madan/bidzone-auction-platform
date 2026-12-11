@@ -39,12 +39,16 @@ export default function Login() {
       }
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        {location.state?.notice && <Alert kind="success">{location.state.notice}</Alert>}
         <div>
           <label className="label" htmlFor="email">Email</label>
           <input id="email" type="email" required autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@example.com" className="input" />
         </div>
         <div>
-          <label className="label" htmlFor="password">Password</label>
+          <div className="flex items-center justify-between">
+            <label className="label" htmlFor="password">Password</label>
+            <Link to="/forgot-password" className="mb-1.5 text-xs text-mute hover:text-gold">Forgot password?</Link>
+          </div>
           <input id="password" type="password" required autoComplete="current-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="••••••••" className="input" />
         </div>
         {error && <Alert>{error}</Alert>}

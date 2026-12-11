@@ -66,10 +66,22 @@ export default function Profile() {
               <Avatar name={profile.name} src={profile.avatar_url} size={112} />
             </div>
             <div className="min-w-0 flex-1 sm:pb-1 sm:pt-4">
-              <h1 className="font-display text-4xl leading-none text-ivory sm:text-5xl">{profile.name}</h1>
+              <h1 className="flex flex-wrap items-center gap-3 font-display text-4xl leading-none text-ivory sm:text-5xl">
+                {profile.name}
+                {profile.role === "admin" && (
+                  <span className="rounded-full border border-gold/40 bg-gold/10 px-2.5 py-1 font-sans text-[11px] font-semibold uppercase tracking-[0.12em] text-gold">
+                    Admin
+                  </span>
+                )}
+              </h1>
               <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-mute">
                 <span className="inline-flex items-center gap-1.5">
                   <Icon.Mail className="h-4 w-4" /> {profile.email}
+                  {profile.email_verified ? (
+                    <Icon.Verified className="h-4 w-4 text-win" aria-label="Email confirmed" />
+                  ) : (
+                    <span className="rounded-full bg-live/10 px-2 py-0.5 text-[11px] text-live">Not confirmed</span>
+                  )}
                 </span>
                 {profile.location && (
                   <span className="inline-flex items-center gap-1.5">
@@ -82,8 +94,11 @@ export default function Profile() {
               </div>
             </div>
             <div className="flex gap-2 sm:pb-2">
-              <Link to="/my-bids" className="btn-ghost py-2">
-                <Icon.Gavel className="h-4 w-4" /> My bids
+              <Link to={`/users/${profile.id}`} className="btn-ghost py-2">
+                <Icon.Eye className="h-4 w-4" /> Public profile
+              </Link>
+              <Link to="/watchlist" className="btn-ghost py-2">
+                <Icon.Heart className="h-4 w-4" /> Watchlist
               </Link>
               <Link to="/my-auctions" className="btn-ghost py-2">
                 <Icon.Tag className="h-4 w-4" /> My auctions
@@ -298,6 +313,7 @@ function strength(pw) {
 }
 
 function SecurityForm() {
+  const { updateUser } = useAuth();
   const [form, setForm] = useState({ current: "", next: "", confirm: "" });
   const [show, setShow] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -320,7 +336,9 @@ function SecurityForm() {
     setSaving(true);
     try {
       const res = await api.put("/profile/password", { current_password: form.current, new_password: form.next });
-      setDone(res.data.message || "Password changed.");
+      // Other devices are signed out; this one continues with a fresh token.
+      if (res.data.token) updateUser({}, res.data.token);
+      setDone(res.data.message ? `${res.data.message} Other devices have been signed out.` : "Password changed.");
       setForm({ current: "", next: "", confirm: "" });
     } catch (err) {
       setError({ message: err.response?.data?.message || "Could not change password.", field: err.response?.data?.field });

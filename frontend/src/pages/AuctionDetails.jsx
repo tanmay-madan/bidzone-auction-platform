@@ -5,7 +5,11 @@ import { useAuth } from "../context/AuthContext";
 import { useLive, useLiveEvents } from "../context/LiveContext";
 import useNow from "../hooks/useNow";
 import { formatINR, timeAgo } from "../utils/format";
-import { Alert, AuctionImage, Avatar, Confetti, CountdownBlocks, Icon, Money, StatusBadge } from "../components/ui";
+import { Alert, AuctionImage, Avatar, Confetti, CountdownBlocks, Icon, Money, StatusBadge, Stars } from "../components/ui";
+import PriceChart from "../components/PriceChart";
+import AutoBidPanel from "../components/AutoBidPanel";
+import { SellerPaymentStatus, WinnerPayment } from "../components/PaymentPanel";
+import { categoryLabel } from "../utils/categories";
 
 export default function AuctionDetails() {
   const { id } = useParams();
@@ -25,13 +29,22 @@ export default function AuctionDetails() {
   const [liveNote, setLiveNote] = useState(null);
   const [celebrate, setCelebrate] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [history, setHistory] = useState(null);
+  const [viewer, setViewer] = useState(null);
+  const [photo, setPhoto] = useState(0);
+  const [watchBusy, setWatchBusy] = useState(false);
   const lastPrice = useRef(null);
   const reloadedAtEnd = useRef(false);
 
   const load = useCallback(async () => {
     try {
-      const [auctionRes, bidsRes] = await Promise.all([api.get(`/auctions/${id}`), api.get(`/auctions/${id}/bids`)]);
+      const [auctionRes, bidsRes, historyRes] = await Promise.all([
+        api.get(`/auctions/${id}`),
+        api.get(`/auctions/${id}/bids`),
+        api.get(`/auctions/${id}/price-history`),
+      ]);
       const a = auctionRes.data.auction;
+      setHistory(historyRes.data);
       if (lastPrice.current !== null && lastPrice.current !== a.current_highest_bid) setFlashKey((k) => k + 1);
       lastPrice.current = a.current_highest_bid;
       setAuction(a);
@@ -43,11 +56,43 @@ export default function AuctionDetails() {
     }
   }, [id]);
 
+  // Personal state: watching, auto-bid, payment and review.
+  const loadViewer = useCallback(async () => {
+    if (!isAuthed) return setViewer(null);
+    try {
+      const res = await api.get(`/auctions/${id}/me`);
+      setViewer(res.data);
+    } catch {
+      // non-critical
+    }
+  }, [id, isAuthed]);
+
   useEffect(() => {
     reloadedAtEnd.current = false;
     lastPrice.current = null;
+    setPhoto(0);
     load();
   }, [load]);
+
+  useEffect(() => {
+    loadViewer();
+  }, [loadViewer]);
+
+  async function toggleWatch() {
+    if (!viewer) return;
+    setWatchBusy(true);
+    const watching = viewer.watching;
+    setViewer((v) => ({ ...v, watching: !watching }));
+    setAuction((a) => ({ ...a, watch_count: Math.max(0, Number(a.watch_count || 0) + (watching ? -1 : 1)) }));
+    try {
+      await (watching ? api.delete(`/auctions/${id}/watch`) : api.post(`/auctions/${id}/watch`));
+    } catch {
+      setViewer((v) => ({ ...v, watching }));
+      load();
+    } finally {
+      setWatchBusy(false);
+    }
+  }
 
   // Live: other people's bids, anti-sniping extensions and settlement all
   // refresh the page instantly via the SSE stream.
@@ -59,6 +104,7 @@ export default function AuctionDetails() {
     }
     if (kind === "closed" && user && data.winner_id === user.id) setCelebrate(true);
     load();
+    loadViewer();
   });
 
   // Fallback if the live stream is down: light polling.
@@ -92,9 +138,11 @@ export default function AuctionDetails() {
     const idemKey = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
     try {
       const res = await api.post(`/auctions/${id}/bids`, { amount: Number(amount) }, { headers: { "Idempotency-Key": idemKey } });
-      setSuccess(res.data.message);
+      // Another bidder's auto-bid may have answered instantly.
+      if (res.data.outbid_by_auto_bid) setError(res.data.message);
+      else setSuccess(res.data.message);
       setAmount("");
-      await load();
+      await Promise.all([load(), loadViewer()]);
     } catch (err) {
       setError(err.response?.data?.message || "Could not place bid.");
       await load();
@@ -143,7 +191,10 @@ export default function AuctionDetails() {
   const inc = Number(auction.min_increment);
   const minNextBid = Number(auction.current_highest_bid) + inc;
   const timeUp = now >= endsAtMs;
-  const isClosed = auction.status === "CLOSED" || timeUp;
+  const isRemoved = auction.status === "REMOVED";
+  const isClosed = auction.status === "CLOSED" || isRemoved || timeUp;
+  const photos = [auction.image_url, ...(auction.gallery || [])].filter(Boolean);
+  const settledWithWinner = isClosed && !isRemoved && auction.current_highest_bidder_id;
   const isUpcoming = !timeUp && auction.status === "UPCOMING";
   const isOwnAuction = user && user.id === auction.seller_id;
   const isWinning = user && user.id === auction.current_highest_bidder_id;
@@ -173,7 +224,17 @@ export default function AuctionDetails() {
         </button>
       </nav>
 
-      {isClosed && (
+      {isRemoved && (
+        <div className="glass mb-8 flex items-center gap-4 rounded-xl bg-gradient-to-r from-live/20 to-transparent p-5">
+          <Icon.Ban className="h-8 w-8 shrink-0 text-live" />
+          <div>
+            <p className="font-display text-2xl text-ivory">This listing was removed by moderators</p>
+            <p className="mt-0.5 text-sm text-mute">{auction.removed_reason ? `Reason: ${auction.removed_reason}. ` : ""}Bidding is closed and no payment is due.</p>
+          </div>
+        </div>
+      )}
+
+      {isClosed && !isRemoved && (
         <WinnerBanner
           auction={auction}
           isWinning={isWinning}
@@ -186,24 +247,97 @@ export default function AuctionDetails() {
       <div className="grid gap-10 lg:grid-cols-[1.2fr_1fr]">
         {/* ------------------------------ LEFT ------------------------------ */}
         <div className="space-y-8">
-          <div className="panel relative overflow-hidden">
-            <AuctionImage src={auction.image_url} title={auction.title} className="aspect-[4/3] w-full" />
-            <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/50 to-transparent" />
-            <div className="absolute left-4 top-4 flex gap-2">
-              <StatusBadge overlay status={isClosed ? "CLOSED" : auction.status} />
-              <span className="chip-glass px-2.5 py-1 font-mono text-[10.5px] uppercase tracking-[0.14em]">
-                Lot #{String(auction.id).padStart(4, "0")}
-              </span>
+          <div>
+            <div className="panel relative overflow-hidden">
+              <AuctionImage key={photos[photo] || "cover"} src={photos[photo] || null} title={auction.title} className="aspect-[4/3] w-full animate-rise" />
+              <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/50 to-transparent" />
+              <div className="absolute left-4 top-4 flex flex-wrap gap-2">
+                <StatusBadge overlay status={isRemoved ? "REMOVED" : isClosed ? "CLOSED" : auction.status} />
+                <span className="chip-glass px-2.5 py-1 font-mono text-[10.5px] uppercase tracking-[0.14em]">
+                  Lot #{String(auction.id).padStart(4, "0")}
+                </span>
+                <Link to={`/browse?category=${auction.category}`} className="chip-glass px-2.5 py-1 text-[11px] transition hover:bg-black/60">
+                  {categoryLabel(auction.category)}
+                </Link>
+              </div>
+              {photos.length > 1 && (
+                <>
+                  {[
+                    [-1, "left-3", "Previous photo"],
+                    [1, "right-3", "Next photo"],
+                  ].map(([dir, pos, label]) => (
+                    <button
+                      key={dir}
+                      onClick={() => setPhoto((p) => (p + dir + photos.length) % photos.length)}
+                      className={`chip-glass absolute top-1/2 ${pos} flex h-10 w-10 -translate-y-1/2 items-center justify-center transition hover:bg-black/60`}
+                      aria-label={label}
+                    >
+                      <Icon.Arrow className={`h-4 w-4 ${dir < 0 ? "rotate-180" : ""}`} />
+                    </button>
+                  ))}
+                  <span className="chip-glass absolute bottom-3 right-3 px-2.5 py-1 font-mono text-[11px]">
+                    {photo + 1} / {photos.length}
+                  </span>
+                </>
+              )}
             </div>
+            {photos.length > 1 && (
+              <div className="mt-3 flex gap-2.5 overflow-x-auto pb-1">
+                {photos.map((src, i) => (
+                  <button
+                    key={src}
+                    onClick={() => setPhoto(i)}
+                    className={`h-16 w-20 shrink-0 overflow-hidden rounded-lg border-2 transition ${i === photo ? "border-gold" : "border-transparent opacity-60 hover:opacity-100"}`}
+                    aria-label={`Show photo ${i + 1}`}
+                  >
+                    <img src={src} alt="" className="h-full w-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>
             <h1 className="font-display text-5xl leading-[1] text-ivory sm:text-6xl">{auction.title}</h1>
-            <div className="mt-4 flex items-center gap-3 text-sm text-mute">
-              <Avatar name={auction.seller_name} size={28} />
-              <span>
-                Listed by <span className="text-ivory">{auction.seller_name}</span>
-              </span>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <Link to={`/users/${auction.seller_id}`} className="group flex items-center gap-3 text-sm text-mute">
+                <Avatar name={auction.seller_name} size={32} />
+                <span>
+                  <span className="flex items-center gap-1.5">
+                    Listed by <span className="text-ivory group-hover:text-gold">{auction.seller_name}</span>
+                    {auction.seller_verified && <Icon.Verified className="h-4 w-4 text-win" aria-label="Verified email" />}
+                  </span>
+                  <span className="flex items-center gap-1.5 text-xs">
+                    {auction.seller_review_count > 0 ? (
+                      <>
+                        <Stars value={Number(auction.seller_rating)} size={12} />
+                        {Number(auction.seller_rating).toFixed(1)} · {auction.seller_review_count} {auction.seller_review_count === 1 ? "review" : "reviews"}
+                      </>
+                    ) : (
+                      "No reviews yet"
+                    )}
+                  </span>
+                </span>
+              </Link>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-mute">
+                  <Icon.Eye className="mr-1 inline h-3.5 w-3.5" />
+                  {auction.watch_count || 0} watching
+                </span>
+                {isAuthed && !isOwnAuction && !isRemoved && (
+                  <button
+                    onClick={toggleWatch}
+                    disabled={watchBusy || !viewer}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm transition ${
+                      viewer?.watching ? "border-live/40 bg-live/10 text-live" : "border-line text-mute hover:border-live/40 hover:text-live"
+                    }`}
+                    aria-pressed={Boolean(viewer?.watching)}
+                  >
+                    <Icon.Heart className={`h-4 w-4 ${viewer?.watching ? "fill-current" : ""}`} />
+                    {viewer?.watching ? "Watching" : "Watch"}
+                  </button>
+                )}
+              </div>
             </div>
             {auction.description && <p className="mt-6 max-w-2xl whitespace-pre-line leading-relaxed text-mute">{auction.description}</p>}
           </div>
@@ -221,6 +355,19 @@ export default function AuctionDetails() {
               </div>
             ))}
           </dl>
+
+          {history && (
+            <section>
+              <h2 className="mb-4 font-display text-3xl text-ivory">Price history</h2>
+              <PriceChart
+                startingPrice={history.starting_price}
+                startsAt={history.starts_at}
+                points={history.points}
+                endsAt={auction.ends_at}
+                closed={isClosed}
+              />
+            </section>
+          )}
 
           {/* Bid history with relative bars */}
           <section>
@@ -269,10 +416,10 @@ export default function AuctionDetails() {
         <aside className="order-first lg:order-none lg:sticky lg:top-24 lg:self-start">
           <div className="glass-strong spotlight overflow-hidden rounded-xl">
             <div className="relative z-[2] border-b border-line p-6">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
                 <div>
                   <p className="eyebrow">{isClosed ? "Final price" : hasBids ? "Current highest bid" : "Opening price"}</p>
-                  <p key={flashKey} className={`num -mx-1 mt-2 rounded px-1 text-5xl font-semibold text-gold ${flashKey ? "animate-flash" : ""}`}>
+                  <p key={flashKey} className={`num -mx-1 mt-2 rounded px-1 text-[40px] font-semibold text-gold sm:text-5xl ${flashKey ? "animate-flash" : ""}`}>
                     <Money value={auction.current_highest_bid} />
                   </p>
                 </div>
@@ -295,6 +442,7 @@ export default function AuctionDetails() {
 
             <div className="relative z-[2] space-y-5 p-6">
               {isClosed ? (
+                <>
                 <div className="rounded-lg border border-line bg-night-800/40 p-5 text-center">
                   <Icon.Trophy className="mx-auto h-8 w-8 text-gold" />
                   <p className="mt-3 font-display text-3xl">
@@ -307,6 +455,9 @@ export default function AuctionDetails() {
                     </p>
                   )}
                 </div>
+                {settledWithWinner && isWinning && viewer && <WinnerPayment auction={auction} viewer={viewer} onChange={loadViewer} />}
+                {settledWithWinner && isOwnAuction && viewer && <SellerPaymentStatus viewer={viewer} />}
+                </>
               ) : (
                 <>
                   <div>
@@ -378,6 +529,16 @@ export default function AuctionDetails() {
                         )}
                       </button>
                     </form>
+                  )}
+
+                  {isAuthed && !isOwnAuction && !isUpcoming && viewer && (
+                    <AutoBidPanel
+                      auctionId={auction.id}
+                      autoBid={viewer.auto_bid}
+                      isWinning={isWinning}
+                      minLimit={isWinning ? Number(auction.current_highest_bid) + 1 : minNextBid}
+                      onChange={() => Promise.all([load(), loadViewer()])}
+                    />
                   )}
 
                   {error && <Alert kind="error">{error}</Alert>}

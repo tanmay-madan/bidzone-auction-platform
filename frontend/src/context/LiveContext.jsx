@@ -95,6 +95,7 @@ export function LiveProvider({ children }) {
     es.addEventListener("bid", dispatch("bid"));
     es.addEventListener("closed", dispatch("closed"));
     es.addEventListener("notification", dispatch("notification"));
+    es.addEventListener("paid", dispatch("paid"));
     es.onerror = () => setConnected(false); // EventSource retries on its own
 
     return () => {

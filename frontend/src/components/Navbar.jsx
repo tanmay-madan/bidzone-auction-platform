@@ -8,6 +8,7 @@ import { Avatar, Icon, Logo } from "./ui";
 const navLinks = [
   { to: "/browse", label: "Explore" },
   { to: "/my-bids", label: "My Bids" },
+  { to: "/watchlist", label: "Watchlist" },
   { to: "/my-auctions", label: "My Auctions" },
 ];
 
@@ -119,8 +120,10 @@ export default function Navbar({ onSearch }) {
                     {[
                       ["/profile", "Profile & settings", Icon.User],
                       ["/my-bids", "My bids", Icon.Gavel],
+                      ["/watchlist", "Watchlist", Icon.Heart],
                       ["/my-auctions", "My auctions", Icon.Tag],
                       ["/create", "List an item", Icon.Plus],
+                      ...(user?.role === "admin" ? [["/admin", "Admin", Icon.Shield]] : []),
                     ].map(([to, label, I]) => (
                       <Link key={to} to={to} className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-mute transition hover:bg-ivory/5 hover:text-ivory">
                         <I className="h-4 w-4" /> {label}

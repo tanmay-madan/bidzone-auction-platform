@@ -6,6 +6,7 @@ import BackendStatus from "../components/BackendStatus";
 import CommandPalette from "../components/CommandPalette";
 import MobileTabBar from "../components/MobileTabBar";
 import Toaster from "../components/Toaster";
+import VerifyBanner from "../components/VerifyBanner";
 import { Logo } from "../components/ui";
 
 export default function MainLayout() {
@@ -33,6 +34,7 @@ export default function MainLayout() {
     <div className="flex min-h-screen flex-col">
       <Background />
       <Navbar onSearch={() => setSearchOpen(true)} />
+      <VerifyBanner />
 
       {/* key on pathname = soft fade between pages */}
       <main key={pathname} className="flex-1 animate-rise pb-24 md:pb-0">
@@ -58,6 +60,8 @@ export default function MainLayout() {
                 <li><Link className="hover:text-ivory" to="/browse">Explore auctions</Link></li>
                 <li><Link className="hover:text-ivory" to="/create">List an item</Link></li>
                 <li><Link className="hover:text-ivory" to="/my-bids">My bids</Link></li>
+                <li><Link className="hover:text-ivory" to="/watchlist">Watchlist</Link></li>
+                <li><a className="hover:text-ivory" href={`${(import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/$/, "")}/docs`} target="_blank" rel="noreferrer">API docs</a></li>
               </ul>
             </div>
             <div>

@@ -39,6 +39,29 @@ async function compressImage(file) {
   }
 }
 
+// Friendly message for any upload failure.
+export function uploadErrorMessage(err) {
+  if (err.message === "not-image") return "That file isn't an image. Choose a JPEG, PNG or WebP photo.";
+  if (err.message === "too-big-input") return "That photo is larger than 15 MB. Please choose a smaller one.";
+  if (err.message === "unreadable") return "This photo format can't be read here. Try a JPEG or PNG.";
+  if (err.message === "too-large") return "This photo is too detailed to upload. Try a smaller one.";
+  return err.response?.data?.message || "Upload failed. Check your connection and try again.";
+}
+
+// Validates, compresses and uploads one photo; resolves to its URL.
+export async function uploadPhoto(file, onProgress) {
+  if (!file.type.startsWith("image/")) throw new Error("not-image");
+  if (file.size > MAX_INPUT_BYTES) throw new Error("too-big-input");
+  const blob = await compressImage(file);
+  onProgress?.("uploading", 0);
+  const res = await api.post("/images", blob, {
+    headers: { "Content-Type": "image/jpeg" },
+    timeout: 60000,
+    onUploadProgress: (e) => e.total && onProgress?.("uploading", Math.round((e.loaded / e.total) * 100)),
+  });
+  return res.data.url;
+}
+
 export default function PhotoUpload({ value, onChange, onBusyChange }) {
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
@@ -70,21 +93,16 @@ export default function PhotoUpload({ value, onChange, onBusyChange }) {
     setStatus("processing");
     setProgress(0);
     try {
-      const blob = await compressImage(file);
-      setStatus("uploading");
-      const res = await api.post("/images", blob, {
-        headers: { "Content-Type": "image/jpeg" },
-        timeout: 60000,
-        onUploadProgress: (e) => e.total && setProgress(Math.round((e.loaded / e.total) * 100)),
+      const url = await uploadPhoto(file, (phase, pct) => {
+        setStatus(phase);
+        setProgress(pct);
       });
-      onChange(res.data.url);
+      onChange(url);
       setStatus("idle");
     } catch (err) {
       setStatus("error");
       setLocalPreview(null);
-      if (err.message === "unreadable") setError("This photo format can't be read here. Try a JPEG or PNG.");
-      else if (err.message === "too-large") setError("This photo is too detailed to upload. Try a smaller one.");
-      else setError(err.response?.data?.message || "Upload failed. Check your connection and try again.");
+      setError(uploadErrorMessage(err));
     }
   }
 

@@ -4,6 +4,7 @@ import api from "../services/api";
 import AuctionCard from "../components/AuctionCard";
 import { applyLiveEvent, useLive, useLiveEvents } from "../context/LiveContext";
 import { CardSkeleton, EmptyState, Icon } from "../components/ui";
+import { CATEGORIES } from "../utils/categories";
 
 const FILTERS = [
   { value: "", label: "All" },
@@ -17,6 +18,7 @@ export default function Browse() {
   const [params, setParams] = useSearchParams();
   const status = params.get("status") || "";
   const sort = params.get("sort") || "ending";
+  const category = params.get("category") || "";
   const [query, setQuery] = useState(params.get("q") || "");
   const [search, setSearch] = useState(query.trim());
   const [auctions, setAuctions] = useState([]);
@@ -45,12 +47,13 @@ export default function Browse() {
     const p = { sort };
     if (search) p.search = search;
     if (status) p.status = status;
+    if (category) p.category = category;
     api
       .get("/auctions", { params: p })
       .then((res) => setAuctions(res.data.auctions))
       .catch(() => setAuctions([]))
       .finally(() => setLoading(false));
-  }, [search, sort, status]);
+  }, [search, sort, status, category]);
 
   // Prices, bid counts and closings update live without refreshing.
   useLiveEvents((kind, data) => setAuctions((list) => applyLiveEvent(list, kind, data)));
@@ -104,7 +107,23 @@ export default function Browse() {
           <select value={sort} onChange={(e) => setParam("sort", e.target.value === "ending" ? "" : e.target.value)} className="input md:w-44">
             <option value="ending">Ending soonest</option>
             <option value="newest">Newest first</option>
+            <option value="popular">Most bids</option>
+            <option value="price_high">Price: high to low</option>
+            <option value="price_low">Price: low to high</option>
           </select>
+        </div>
+        <div className="-mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-0.5">
+          {[{ value: "", label: "All categories" }, ...CATEGORIES].map((c) => (
+            <button
+              key={c.value || "all"}
+              onClick={() => setParam("category", c.value)}
+              className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs transition ${
+                category === c.value ? "border-gold bg-gold/15 font-semibold text-gold" : "border-line text-mute hover:border-gold/40 hover:text-ivory"
+              }`}
+            >
+              {c.label}
+            </button>
+          ))}
         </div>
       </div>
 

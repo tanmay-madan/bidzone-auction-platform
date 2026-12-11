@@ -11,6 +11,11 @@ export const TYPE_STYLE = {
   AUCTION_SOLD: { dot: "bg-gold", label: "Sold", icon: Icon.Tag, tone: "text-gold bg-gold/15" },
   AUCTION_UNSOLD: { dot: "bg-mute", label: "Ended", icon: Icon.Clock, tone: "text-mute bg-mute/15" },
   AUCTION_LOST: { dot: "bg-mute", label: "Ended", icon: Icon.Clock, tone: "text-mute bg-mute/15" },
+  ENDING_SOON: { dot: "bg-live", label: "Ending soon", icon: Icon.Clock, tone: "text-live bg-live/15" },
+  PAYMENT_RECEIVED: { dot: "bg-win", label: "Paid", icon: Icon.Card, tone: "text-win bg-win/15" },
+  PAYMENT_CONFIRMED: { dot: "bg-win", label: "Receipt", icon: Icon.Card, tone: "text-win bg-win/15" },
+  AUCTION_REMOVED: { dot: "bg-live", label: "Removed", icon: Icon.Ban, tone: "text-live bg-live/15" },
+  NEW_REVIEW: { dot: "bg-gold", label: "Review", icon: Icon.Star, tone: "text-gold bg-gold/15" },
 };
 
 export default function NotificationBell() {

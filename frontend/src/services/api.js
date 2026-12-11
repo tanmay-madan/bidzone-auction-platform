@@ -30,7 +30,8 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && error.response.status === 401) {
+    const suspended = error.response?.status === 403 && error.response?.data?.error === "ACCOUNT_SUSPENDED";
+    if (error.response && (error.response.status === 401 || suspended)) {
       if (typeof window !== "undefined") {
         const hadToken = localStorage.getItem("bidzone_token");
         if (hadToken) {

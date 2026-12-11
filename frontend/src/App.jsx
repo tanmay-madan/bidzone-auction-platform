@@ -14,6 +14,20 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Profile from "./pages/Profile";
 import NotFound from "./pages/NotFound";
+import Watchlist from "./pages/Watchlist";
+import SellerProfile from "./pages/SellerProfile";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
+import VerifyEmail from "./pages/VerifyEmail";
+import Admin from "./pages/Admin";
+import { useAuth } from "./context/AuthContext";
+
+// Admin pages only exist for admins; everyone else sees the 404 page.
+function AdminRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading || (!user && localStorage.getItem("bidzone_token"))) return null;
+  return user?.role === "admin" ? children : <NotFound />;
+}
 
 export default function App() {
   return (
@@ -28,6 +42,28 @@ export default function App() {
               <Route path="/auctions/:id" element={<AuctionDetails />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/verify-email" element={<VerifyEmail />} />
+              <Route path="/users/:id" element={<SellerProfile />} />
+              <Route
+                path="/watchlist"
+                element={
+                  <ProtectedRoute>
+                    <Watchlist />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <ProtectedRoute>
+                    <AdminRoute>
+                      <Admin />
+                    </AdminRoute>
+                  </ProtectedRoute>
+                }
+              />
               <Route
                 path="/create"
                 element={

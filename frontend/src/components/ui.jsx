@@ -57,11 +57,13 @@ export function StatusBadge({ status, overlay = false, className = "" }) {
         ACTIVE: { text: "Live", cls: "border-white/15 bg-black/45 text-white", dot: "bg-[#FF5C50]", pulse: true },
         UPCOMING: { text: "Upcoming", cls: "border-white/15 bg-black/45 text-white", dot: "bg-[#6EA8FE]" },
         CLOSED: { text: "Ended", cls: "border-white/15 bg-black/45 text-white/85", dot: "bg-white/60" },
+        REMOVED: { text: "Removed", cls: "border-white/15 bg-black/55 text-[#FFB4A8]", dot: "bg-[#FF5C50]" },
       }
     : {
         ACTIVE: { text: "Live", cls: "bg-live/10 text-live border-live/30", dot: "bg-live", pulse: true },
         UPCOMING: { text: "Upcoming", cls: "bg-info/10 text-info border-info/30", dot: "bg-info" },
         CLOSED: { text: "Ended", cls: "bg-mute/10 text-mute border-line-strong", dot: "bg-mute" },
+        REMOVED: { text: "Removed", cls: "bg-live/10 text-live border-live/30", dot: "bg-live" },
       };
   const s = map[status] || map.ACTIVE;
   return (
@@ -327,9 +329,29 @@ export function CardSkeleton() {
   );
 }
 
+/* ---------------------------------- Stars --------------------------------- */
+export function Stars({ value = 0, size = 14, className = "" }) {
+  return (
+    <span className={`inline-flex items-center gap-0.5 ${className}`} aria-label={`${value} out of 5 stars`}>
+      {[1, 2, 3, 4, 5].map((i) => (
+        <Icon.Star
+          key={i}
+          style={{ width: size, height: size }}
+          className={i <= Math.round(value) ? "fill-gold text-gold" : "text-mute-dark"}
+        />
+      ))}
+    </span>
+  );
+}
+
 /* --------------------------------- Alerts -------------------------------- */
 export function Alert({ kind = "error", children }) {
-  const cls = kind === "error" ? "border-live/30 bg-live/10 text-live" : "border-win/30 bg-win/10 text-win";
+  const cls =
+    kind === "error"
+      ? "border-live/30 bg-live/10 text-live"
+      : kind === "info"
+        ? "border-info/30 bg-info/10 text-info"
+        : "border-win/30 bg-win/10 text-win";
   return (
     <div className={`flex items-start gap-2 rounded border px-3.5 py-2.5 text-sm backdrop-blur animate-rise ${cls}`}>
       {kind === "error" ? <Icon.Alert className="mt-0.5 h-4 w-4 shrink-0" /> : <Icon.Check className="mt-0.5 h-4 w-4 shrink-0" />}
@@ -376,4 +398,12 @@ export const Icon = {
   Flame: (p) => (<svg {...base} {...p}><path d="M12 22c4 0 7-2.8 7-6.8 0-3.4-2.2-5.6-3.6-7.2-.4 1.8-1.4 3-2.6 3.6.2-3.2-1.2-6.4-4.3-8.6.3 3.5-1.7 5.6-3 7.3C4.3 12 4 13.4 4 15.2 4 19.2 7.6 22 12 22z" /></svg>),
   Upload: (p) => (<svg {...base} {...p}><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3" /><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5" /></svg>),
   Activity: (p) => (<svg {...base} {...p}><path d="M22 12h-4l-3 8L9 4l-3 8H2" /></svg>),
+  Heart: (p) => (<svg {...base} {...p}><path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 000-7.8z" /></svg>),
+  Star: (p) => (<svg {...base} {...p}><path d="M12 2.8l2.8 5.7 6.3.9-4.6 4.4 1.1 6.3L12 17.1l-5.6 3 1.1-6.3L2.9 9.4l6.3-.9L12 2.8z" /></svg>),
+  Card: (p) => (<svg {...base} {...p}><rect x="2.5" y="5" width="19" height="14" rx="2" /><path d="M2.5 10h19M6.5 15h4" /></svg>),
+  Robot: (p) => (<svg {...base} {...p}><rect x="4" y="8" width="16" height="12" rx="3" /><path d="M12 4v4M9 13h.01M15 13h.01M9.5 17h5" /><circle cx="12" cy="3.5" r="1" /></svg>),
+  Image: (p) => (<svg {...base} {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9.5" r="1.5" /><path d="M21 16l-5-5-9 9" /></svg>),
+  Verified: (p) => (<svg {...base} {...p}><path d="M12 2l2.4 1.8 3 .1.9 2.9 2.4 1.8-1 2.8 1 2.8-2.4 1.8-.9 2.9-3 .1L12 22l-2.4-1.8-3-.1-.9-2.9-2.4-1.8 1-2.8-1-2.8 2.4-1.8.9-2.9 3-.1L12 2z" /><path d="M8.5 12l2.5 2.5 4.5-5" /></svg>),
+  Ban: (p) => (<svg {...base} {...p}><circle cx="12" cy="12" r="9" /><path d="M5.6 5.6l12.8 12.8" /></svg>),
+  Trash: (p) => (<svg {...base} {...p}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>),
 };
