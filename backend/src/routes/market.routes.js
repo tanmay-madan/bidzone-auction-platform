@@ -14,7 +14,14 @@ import {
   publicProfile,
 } from "../controllers/market.controller.js";
 import { paymentConfig, createOrder, verifyPayment, myPayments } from "../controllers/payments.controller.js";
-import { adminStats, adminUsers, setBan, adminAuctions, removeAuction } from "../controllers/admin.controller.js";
+import {
+  adminStats,
+  adminUsers,
+  setBan,
+  adminAuctions,
+  removeAuction,
+  relistUnsold,
+} from "../controllers/admin.controller.js";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -58,6 +65,7 @@ router.get("/admin/stats", requireAuth, requireAdmin, adminStats);
 router.get("/admin/users", requireAuth, requireAdmin, adminUsers);
 router.post("/admin/users/:id/ban", requireAuth, requireAdmin, setBan);
 router.get("/admin/auctions", requireAuth, requireAdmin, adminAuctions);
+router.post("/admin/auctions/relist-unsold", requireAuth, requireAdmin, relistUnsold);
 router.post("/admin/auctions/:id/remove", requireAuth, requireAdmin, removeAuction);
 
 export default router;

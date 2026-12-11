@@ -258,6 +258,19 @@ async function adminSuite() {
   check(r.status === 409 && r.body.code === "AUCTION_CLOSED", "bidding stops on a removed listing");
   const listing = await call("GET", "/auctions");
   check(!listing.body.auctions.some((x) => x.id === id), "removed listings are hidden from browsing");
+
+  const unsold = await auction(seller, { endsInMs: 2000 });
+  const withBid = await auction(seller, { endsInMs: 2000 });
+  await call("POST", `/auctions/${withBid}/bids`, { token: target.token, body: { amount: 1100 } });
+  await sleep(2500);
+  r = await call("POST", "/admin/auctions/relist-unsold", { token: plain.token });
+  check(r.status === 403, "only admins can relist auctions");
+  r = await call("POST", "/admin/auctions/relist-unsold", { token: admin });
+  const reopened = await state(unsold);
+  const kept = await state(withBid);
+  check(r.status === 200 && reopened.status === "ACTIVE" && new Date(reopened.ends_at) > new Date(), "ended auctions with no bids are relisted");
+  check(kept.status === "CLOSED", "auctions that received bids are never relisted");
+  check((await state(id)).status === "REMOVED", "removed listings are never relisted");
 }
 
 async function authSuite() {

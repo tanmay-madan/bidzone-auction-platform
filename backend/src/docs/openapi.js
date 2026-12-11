@@ -319,6 +319,9 @@ export function buildOpenApi(serverUrl) {
         post: { tags: ["Admin"], summary: "Suspend or restore an account", security: auth, requestBody: body(obj({ banned: bool }, ["banned"])), responses: { 200: ok("Updated"), 403: err("Not allowed") } },
       },
       "/admin/auctions": { get: { tags: ["Admin"], summary: "List all auctions", security: auth, responses: { 200: ok("Auctions"), 403: err("Not an admin") } } },
+      "/admin/auctions/relist-unsold": {
+        post: { tags: ["Admin"], summary: "Reopen ended auctions that got no bids, with new dates", security: auth, responses: { 200: ok("Relisted"), 403: err("Not an admin") } },
+      },
       "/admin/auctions/{id}/remove": {
         parameters: [idParam],
         post: { tags: ["Admin"], summary: "Take a listing down", security: auth, requestBody: body(obj({ reason: str({ minLength: 3, maxLength: 300 }) }, ["reason"])), responses: { 200: ok("Removed"), 409: err("Already removed or paid") } },

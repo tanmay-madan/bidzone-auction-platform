@@ -200,6 +200,21 @@ function Listings() {
   const [removing, setRemoving] = useState(null);
   const [reason, setReason] = useState("");
   const [message, setMessage] = useState(null);
+  const [relisting, setRelisting] = useState(false);
+
+  async function relist() {
+    setRelisting(true);
+    setMessage(null);
+    try {
+      const res = await api.post("/admin/auctions/relist-unsold");
+      setMessage({ kind: "success", text: res.data.message });
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err.response?.data?.message || "Could not relist auctions." });
+    } finally {
+      setRelisting(false);
+    }
+  }
 
   const load = useCallback(() => {
     api.get("/admin/auctions", { params: search ? { search } : {} }).then((res) => setAuctions(res.data.auctions)).catch(() => setAuctions([]));
@@ -226,7 +241,12 @@ function Listings() {
 
   return (
     <div className="space-y-4">
-      <SearchBox value={search} onChange={setSearch} placeholder="Search listings" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SearchBox value={search} onChange={setSearch} placeholder="Search listings" />
+        <button onClick={relist} disabled={relisting} className="btn-ghost" title="Reopen ended auctions that received no bids">
+          <Icon.Clock className="h-4 w-4" /> {relisting ? "Relisting…" : "Relist unsold auctions"}
+        </button>
+      </div>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       {removing && (
         <form onSubmit={remove} className="panel animate-rise space-y-3 border-live/30 p-5">

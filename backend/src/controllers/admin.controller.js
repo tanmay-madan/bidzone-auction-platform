@@ -139,6 +139,34 @@ export async function adminAuctions(req, res) {
   }
 }
 
+// POST /api/admin/auctions/relist-unsold
+// Reopens every ended auction that received no bids, with new dates, so
+// the site always has live auctions to show. Auctions with bids, payments
+// or a moderator removal are never touched.
+export async function relistUnsold(req, res) {
+  try {
+    const result = await pool.query(`
+      UPDATE auctions a
+      SET starts_at = now() - INTERVAL '1 minute',
+          ends_at = now() + (2 + a.id % 5) * INTERVAL '1 day' + (a.id % 8) * INTERVAL '3 hours',
+          status = 'ACTIVE', settled_at = NULL, ending_soon_notified_at = NULL, updated_at = now()
+      WHERE a.removed_at IS NULL
+        AND (a.status = 'CLOSED' OR a.ends_at <= now())
+        AND NOT EXISTS (SELECT 1 FROM bids b WHERE b.auction_id = a.id AND b.status = 'ACCEPTED')
+        AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.auction_id = a.id)
+      RETURNING a.id`);
+    const n = result.rowCount;
+    res.json({
+      success: true,
+      relisted: n,
+      message: n ? `Relisted ${n} auction${n === 1 ? "" : "s"} for 2 to 7 more days.` : "No ended auctions without bids to relist.",
+    });
+  } catch (err) {
+    console.error("relistUnsold error:", err.message);
+    res.status(500).json({ error: "SERVER_ERROR", message: "Could not relist auctions." });
+  }
+}
+
 // POST /api/admin/auctions/:id/remove { reason }
 // Takes a listing down: bidding stops at once (same row lock as bids),
 // the auction is marked settled so no winner is declared, and the seller

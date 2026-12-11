@@ -71,10 +71,10 @@ test.describe("BidZone end to end", () => {
     await signIn(page, winner.token);
     await page.goto(`/auctions/${created.body.id}`);
     const config = await apiCall(request, "GET", "/payments/config");
-    test.skip(config.body.mode !== "demo", "Razorpay keys are set; the demo checkout is not available");
+    test.skip(config.body.mode !== "demo", "Razorpay keys are set; the test checkout is not available");
 
     await page.getByRole("button", { name: "Pay ₹2,100" }).click();
-    await page.getByRole("button", { name: /Simulate paying/ }).click();
+    await page.getByRole("button", { name: /\(test\)/ }).click();
     await expect(page.getByText("Paid ₹2,100", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "5 stars" }).click();
     await page.getByRole("button", { name: "Submit review" }).click();

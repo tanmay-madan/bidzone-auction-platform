@@ -89,7 +89,7 @@ export function WinnerPayment({ auction, viewer, onChange }) {
             <p className="font-semibold text-ivory">Paid {formatINR(viewer.payment.amount)}</p>
             <p className="text-xs text-mute">
               {viewer.payment.paid_at && new Date(viewer.payment.paid_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
-              {viewer.payment.provider === "demo" && " · demo payment"}
+              {viewer.payment.provider === "demo" && " · test payment"}
             </p>
           </div>
         </div>
@@ -102,14 +102,14 @@ export function WinnerPayment({ auction, viewer, onChange }) {
     <div className="space-y-3">
       {demoOrder ? (
         <div className="rounded-lg border border-gold/30 bg-gold/[0.06] p-4">
-          <p className="text-sm font-semibold text-ivory">Demo checkout</p>
+          <p className="text-sm font-semibold text-ivory">Test checkout</p>
           <p className="mt-1 text-xs text-mute">
-            Payments are in demo mode (no Razorpay keys on the server), so no money moves. The order and its confirmation
-            still go through the real server checks.
+            This is a test checkout, so no real money is charged. Your order is still created and confirmed by the server,
+            exactly like a real payment.
           </p>
           <div className="mt-3 flex gap-2">
             <button onClick={simulate} disabled={busy} className="btn-gold flex-1">
-              {busy ? "Confirming…" : `Simulate paying ${formatINR(demoOrder.amount)}`}
+              {busy ? "Confirming…" : `Pay ${formatINR(demoOrder.amount)} (test)`}
             </button>
             <button onClick={() => setDemoOrder(null)} className="btn-ghost">
               Cancel
